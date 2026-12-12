@@ -102,6 +102,10 @@ function HomeContent() {
   const [unreadOnly, setUnreadOnly] = useState(() => searchParams.get("unread") === "1");
   const [newOnly, setNewOnly] = useState(() => searchParams.get("new") === "1");
   const [hiddenOnly, setHiddenOnly] = useState(() => searchParams.get("hidden") === "1");
+  const [tagFilter, setTagFilter] = useState<string | null>(() => {
+    const raw = searchParams.get("tag")?.trim().toLowerCase().slice(0, 24);
+    return raw ? raw : null;
+  });
   const [bookmarkSort, setBookmarkSort] = useState<BookmarkSortKey>(() => parseBookmarkSort(searchParams.get("bsort")));
   const [confirmClearSaved, setConfirmClearSaved] = useState(false);
   const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
@@ -152,15 +156,19 @@ function HomeContent() {
 
   const setBookmarksMode = useCallback((value: boolean) => {
     setShowBookmarks(value);
-    syncUrl({ bookmarks: value ? "1" : null, bsort: value ? undefined : null });
+    if (!value) setTagFilter(null);
+    syncUrl({ bookmarks: value ? "1" : null, bsort: value ? undefined : null, tag: value ? undefined : null });
   }, [syncUrl]);
 
   const onToggleBookmarks = useCallback(() => setBookmarksMode(!showBookmarks), [setBookmarksMode, showBookmarks]);
 
   const selectSource = useCallback((next: SourceKey) => {
     setSource(next);
-    syncUrl({ source: next === "hn" ? null : next, bookmarks: showBookmarks ? null : undefined, bsort: showBookmarks ? null : undefined });
-    if (showBookmarks) setShowBookmarks(false);
+    syncUrl({ source: next === "hn" ? null : next, bookmarks: showBookmarks ? null : undefined, bsort: showBookmarks ? null : undefined, tag: showBookmarks ? null : undefined });
+    if (showBookmarks) {
+      setShowBookmarks(false);
+      setTagFilter(null);
+    }
   }, [syncUrl, showBookmarks]);
 
   const selectFeed = useCallback((next: FeedKey) => {
@@ -188,6 +196,11 @@ function HomeContent() {
   const selectHiddenOnly = useCallback((next: boolean) => {
     setHiddenOnly(next);
     syncUrl({ hidden: next ? "1" : null });
+  }, [syncUrl]);
+
+  const selectTag = useCallback((next: string | null) => {
+    setTagFilter(next);
+    syncUrl({ tag: next });
   }, [syncUrl]);
 
   const selectBookmarkSort = useCallback((next: BookmarkSortKey) => {
@@ -279,7 +292,8 @@ function HomeContent() {
             n.title.toLowerCase().includes(q) ||
             n.author.toLowerCase().includes(q) ||
             (n.domain ?? "").toLowerCase().includes(q) ||
-            (n.text ?? "").toLowerCase().includes(q)
+            (n.text ?? "").toLowerCase().includes(q) ||
+            (n.tags ?? []).some((t) => t.includes(q))
         );
       }
       if (since !== "all") {
@@ -288,6 +302,9 @@ function HomeContent() {
           const ms = Date.parse(n.published.replace(" UTC", "Z"));
           return !Number.isNaN(ms) && ms >= cutoff;
         });
+      }
+      if (tagFilter) {
+        result = result.filter((n) => (n.tags ?? []).includes(tagFilter));
       }
       if (bookmarkSort !== "saved") {
         result = [...result].sort((a, b) => {
@@ -306,7 +323,7 @@ function HomeContent() {
     }
 
     return result;
-  }, [showBookmarks, searchQuery, since, bookmarkSort, bookmarkItems, items]);
+  }, [showBookmarks, searchQuery, since, bookmarkSort, tagFilter, bookmarkItems, items]);
 
   const newIds = useMemo(() => {
     if (visitWatermark === null) return new Set<string>();
@@ -326,6 +343,14 @@ function HomeContent() {
   const noNew = newOnly && !showBookmarks && localPool.length > 0 && filtered.length === 0;
   const hiddenEmpty = hiddenOnly && hiddenInPool === 0;
   const allHidden = !hiddenOnly && localPool.length > 0 && filtered.length === 0 && hiddenInPool === localPool.length;
+  const bookmarkTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of bookmarkItems) {
+      for (const t of b.tags ?? []) counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [bookmarkItems]);
+  const noTagStories = showBookmarks && tagFilter !== null && bookmarkItems.length > 0 && filtered.length === 0;
   const visibleContinueItems = useMemo(
     () => (hiddenOnly ? [] : continueItems.filter((i) => !hiddenIds.has(i.id))),
     [hiddenOnly, continueItems, hiddenIds]
@@ -484,6 +509,22 @@ function HomeContent() {
         hint: since === s ? "Current" : undefined,
         run: () => selectSince(s),
       })
+    ),
+    ...bookmarkTags.map(
+      (entry): PaletteItem => {
+        const [tag, count] = entry;
+        return {
+          id: `tag:${tag}`,
+          label: tag,
+          section: "Saved tags",
+          hint: showBookmarks && tagFilter === tag ? "Current" : `${count} saved`,
+          run: () => {
+            setTagFilter(tag);
+            if (!showBookmarks) setShowBookmarks(true);
+            syncUrl({ bookmarks: "1", tag });
+          },
+        };
+      }
     ),
     {
       id: "action:saved",
@@ -767,6 +808,43 @@ function HomeContent() {
                 {confirmClearSaved ? "Confirm clear saved" : "Clear saved"}
               </Button>
             </div>
+            {bookmarkTags.length > 0 && (
+              <div className="flex w-full flex-wrap items-center gap-1.5" role="group" aria-label="Saved story tags">
+                <span className="mr-1 text-xs font-medium text-muted-foreground">Tags</span>
+                <button
+                  type="button"
+                  onClick={() => selectTag(null)}
+                  aria-pressed={tagFilter === null}
+                  className={cn(
+                    "h-9 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
+                    tagFilter === null
+                      ? "border-orange-500 bg-orange-500 text-white"
+                      : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
+                  )}
+                >
+                  All tags ({bookmarkItems.length})
+                </button>
+                {bookmarkTags.map(([tag, count]) => {
+                  const active = tagFilter === tag;
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => selectTag(active ? null : tag)}
+                      aria-pressed={active}
+                      className={cn(
+                        "h-9 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
+                        active
+                          ? "border-orange-500 bg-orange-500 text-white"
+                          : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
+                      )}
+                    >
+                      {tag} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {libraryMessage && (
               <p role="status" className="w-full text-xs text-muted-foreground">
                 {libraryMessage}
@@ -839,7 +917,7 @@ function HomeContent() {
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
-              <p className="text-lg font-medium text-foreground">{noNew ? "No new stories" : caughtUp ? "All caught up" : hiddenEmpty ? "No hidden stories" : allHidden ? "All stories hidden" : "No stories found"}</p>
+              <p className="text-lg font-medium text-foreground">{noNew ? "No new stories" : caughtUp ? "All caught up" : hiddenEmpty ? "No hidden stories" : allHidden ? "All stories hidden" : noTagStories ? "No stories with this tag" : "No stories found"}</p>
               <p className="text-sm">
                 {noNew
                   ? "Nothing here was published since your last visit."
@@ -849,11 +927,18 @@ function HomeContent() {
                       ? "Stories you hide will show up here."
                       : allHidden
                         ? "Everything here is currently hidden."
-                        : !searchQuery.trim() && since !== "all"
+                        : noTagStories
+                          ? <>Nothing saved with the tag &ldquo;{tagFilter}&rdquo; yet.</>
+                          : !searchQuery.trim() && since !== "all"
                           ? `Nothing published in ${SINCE_LABELS[since].toLowerCase()}.`
                           : <>Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</>}
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-2">
+                {noTagStories && (
+                  <Button variant="outline" onClick={() => selectTag(null)}>
+                    Show all tags
+                  </Button>
+                )}
                 {hiddenEmpty && (
                   <Button variant="outline" onClick={() => selectHiddenOnly(false)}>
                     Show visible stories
@@ -949,7 +1034,7 @@ function HomeContent() {
                   <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     {heroLabel}
                   </h2>
-                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} isNew={!showBookmarks && newIds.has(hero.id)} hidden={hiddenIds.has(hero.id)} selected={hero.id === selectedId} onToggleBookmark={toggleBookmark} onToggleHidden={toggleHidden} onOpenStory={() => storeStoryQueue(filtered)} />
+                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} isNew={!showBookmarks && newIds.has(hero.id)} hidden={hiddenIds.has(hero.id)} showTags={showBookmarks} selected={hero.id === selectedId} onToggleBookmark={toggleBookmark} onToggleHidden={toggleHidden} onOpenStory={() => storeStoryQueue(filtered)} />
                 </div>
                 <aside className="lg:col-span-1 space-y-4">
                   <div className="rounded-none border border-dashed-grid p-4">
@@ -987,7 +1072,7 @@ function HomeContent() {
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {rest.map((item) => (
-                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} isNew={!showBookmarks && newIds.has(item.id)} hidden={hiddenIds.has(item.id)} selected={item.id === selectedId} onToggleBookmark={toggleBookmark} onToggleHidden={toggleHidden} onOpenStory={() => storeStoryQueue(filtered)} />
+                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} isNew={!showBookmarks && newIds.has(item.id)} hidden={hiddenIds.has(item.id)} showTags={showBookmarks} selected={item.id === selectedId} onToggleBookmark={toggleBookmark} onToggleHidden={toggleHidden} onOpenStory={() => storeStoryQueue(filtered)} />
                 ))}
               </div>
             </EntranceWrapper>

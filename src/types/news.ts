@@ -51,6 +51,8 @@ export interface NewsItem {
   domain?: string | null;
   /** Cover image URL when the source provides one (DEV.to). */
   image?: string | null;
+  /** User tags on bookmarked snapshots (client-only; absent on live feed items). */
+  tags?: string[];
 }
 
 export interface NewsComment {

@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, ArrowUp, Bookmark, Check, ChevronDown, ChevronRight, Clock, ExternalLink, Eye, EyeOff, MessageSquare, Share2, Type } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUp, Bookmark, Check, ChevronDown, ChevronRight, Clock, ExternalLink, Eye, EyeOff, MessageSquare, Share2, Tag, Type, X } from "lucide-react";
 import { shareStory } from "@/lib/share";
 import { loadStoryQueue, storeStoryQueue } from "@/lib/story-nav";
 import { Navbar } from "@/components/navbar";
 import { NewsCard } from "@/components/news-card";
 import { Button } from "@/components/ui/button";
-import { useBookmarks } from "@/hooks/use-bookmarks";
+import { useBookmarks, MAX_TAGS_PER_BOOKMARK } from "@/hooks/use-bookmarks";
 import { useReadItems } from "@/hooks/use-read-items";
 import { cn, formatNumber, timeAgo } from "@/lib/utils";
 import { SOURCE_KEYS, SOURCE_LABELS, type NewsComment, type NewsItem, type SourceKey } from "@/types/news";
@@ -66,6 +66,7 @@ export default function ItemPage() {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [newTag, setNewTag] = useState("");
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [search, setSearch] = useState("");
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -119,7 +120,7 @@ export default function ItemPage() {
   useEffect(() => {
     setCollapsedComments(new Set());
   }, [comments]);
-  const { bookmarks, toggleBookmark } = useBookmarks();
+  const { bookmarks, bookmarkItems, toggleBookmark, setBookmarkTags } = useBookmarks();
   const { readIds, markRead, toggleRead } = useReadItems();
 
   useEffect(() => {
@@ -222,6 +223,7 @@ export default function ItemPage() {
 
   const backHref = source && source !== "hn" ? `/?source=${source}` : "/";
   const bookmarked = item ? bookmarks.has(item.id) : false;
+  const savedTags = item ? bookmarkItems.find((b) => b.id === item.id)?.tags ?? [] : [];
   const read = item ? readIds.has(item.id) : false;
 
   return (
@@ -429,6 +431,58 @@ export default function ItemPage() {
                   Serif
                 </Button>
               </div>
+
+              {bookmarked && (
+                <div className="mt-4 border-t pt-4">
+                  <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                    <Tag className="size-4 text-orange-500" aria-hidden="true" />
+                    Tags for this saved story
+                  </h3>
+                  {savedTags.length > 0 && (
+                    <ul className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Current tags">
+                      {savedTags.map((tag) => (
+                        <li key={tag} className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 py-1 pl-3 pr-1.5 text-xs font-medium text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">
+                          {tag}
+                          <button
+                            type="button"
+                            onClick={() => setBookmarkTags(item.id, savedTags.filter((t) => t !== tag))}
+                            aria-label={`Remove tag ${tag}`}
+                            className="inline-flex size-5 items-center justify-center rounded-full hover:bg-orange-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 dark:hover:bg-orange-900/60"
+                          >
+                            <X className="size-3" aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <form
+                    className="mt-3 flex max-w-md gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const tag = newTag.trim();
+                      if (!tag) return;
+                      setBookmarkTags(item.id, [...savedTags, tag]);
+                      setNewTag("");
+                    }}
+                  >
+                    <input
+                      id="bookmark-tag-input"
+                      value={newTag}
+                      onChange={(e) => setNewTag(e.target.value)}
+                      maxLength={24}
+                      placeholder="Add a tag"
+                      aria-label="New tag"
+                      className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                    />
+                    <Button type="submit" variant="outline" className="h-10 shrink-0" disabled={!newTag.trim() || savedTags.length >= MAX_TAGS_PER_BOOKMARK}>
+                      Add tag
+                    </Button>
+                  </form>
+                  {savedTags.length >= MAX_TAGS_PER_BOOKMARK && (
+                    <p className="mt-2 text-xs text-muted-foreground">Maximum of {MAX_TAGS_PER_BOOKMARK} tags per story.</p>
+                  )}
+                </div>
+              )}
             </article>
 
             {hasStoryNav && (

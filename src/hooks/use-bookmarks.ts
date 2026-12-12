@@ -7,6 +7,26 @@ import { SOURCE_KEYS, type NewsItem, type SourceKey } from "@/types/news";
 // as soon as it rotates out of the fetched top-30.
 const STORAGE_KEY = "devnews-bookmarks-v2";
 
+export const MAX_TAGS_PER_BOOKMARK = 5;
+const MAX_TAG_LENGTH = 24;
+
+// Tags are user labels on bookmarked snapshots: normalized lowercase, trimmed,
+// deduplicated, capped so storage and the filter UI stay small.
+export function normalizeTags(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "string") continue;
+    const tag = raw.trim().toLowerCase().slice(0, MAX_TAG_LENGTH);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    tags.push(tag);
+    if (tags.length >= MAX_TAGS_PER_BOOKMARK) break;
+  }
+  return tags;
+}
+
 function validItemSource(value: unknown): SourceKey | null {
   // Snapshots always carry a real per-item source — never the mixed "all".
   return typeof value === "string" && value !== "all" && SOURCE_KEYS.includes(value as SourceKey)
@@ -43,6 +63,7 @@ function normalizeItem(raw: unknown): NewsItem | null {
     published: typeof item.published === "string" ? item.published : "",
     points: finite(item.points),
     comments: finite(item.comments),
+    tags: normalizeTags(item.tags),
     url: typeof item.url === "string" ? item.url : null,
     text: typeof item.text === "string" ? item.text : null,
   };
@@ -93,10 +114,19 @@ export function useBookmarks() {
       if (exists) {
         next = prev.filter((b) => b.id !== id);
       } else if (item) {
-        next = [item, ...prev];
+        next = [{ ...item, tags: normalizeTags(item.tags) }, ...prev];
       } else {
         return prev;
       }
+      saveBookmarks(next);
+      return next;
+    });
+  }, []);
+
+  const setBookmarkTags = useCallback((id: string, tags: string[]) => {
+    setBookmarkItems((prev) => {
+      if (!prev.some((b) => b.id === id)) return prev;
+      const next = prev.map((b) => (b.id === id ? { ...b, tags: normalizeTags(tags) } : b));
       saveBookmarks(next);
       return next;
     });
@@ -131,5 +161,5 @@ export function useBookmarks() {
 
   const bookmarks = useMemo(() => new Set(bookmarkItems.map((b) => b.id)), [bookmarkItems]);
 
-  return { bookmarks, bookmarkItems, toggleBookmark, clearBookmarks, importBookmarks };
+  return { bookmarks, bookmarkItems, toggleBookmark, setBookmarkTags, clearBookmarks, importBookmarks };
 }

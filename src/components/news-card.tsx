@@ -46,6 +46,7 @@ interface NewsCardProps {
   read?: boolean;
   isNew?: boolean;
   hidden?: boolean;
+  showTags?: boolean;
   selected?: boolean;
   onToggleBookmark: Toggle;
   onToggleHidden?: (id: string) => void;
@@ -136,6 +137,24 @@ function CommentsLink({ item, withLabel = false }: { item: NewsItem; withLabel?:
   );
 }
 
+function TagChips({ item, showTags = false, className }: { item: NewsItem; showTags?: boolean; className?: string }) {
+  if (!showTags || !item.tags?.length) return null;
+  const visible = item.tags.slice(0, 3);
+  const extra = item.tags.length - visible.length;
+  return (
+    <ul className={cn("flex flex-wrap items-center gap-1", className)} aria-label="Tags">
+      {visible.map((tag) => (
+        <li key={tag} className="rounded-full border border-orange-200 bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">
+          {tag}
+        </li>
+      ))}
+      {extra > 0 && (
+        <li className="text-[11px] font-medium text-muted-foreground">+{extra} more</li>
+      )}
+    </ul>
+  );
+}
+
 function AuthorByline({ item }: { item: NewsItem }) {
   if (!item.authorUrl) return <span>by {item.author}</span>;
   return (
@@ -150,7 +169,7 @@ function AuthorByline({ item }: { item: NewsItem }) {
   );
 }
 
-function HeroCard({ item, bookmarked, read = false, isNew = false, hidden = false, selected = false, onToggleBookmark, onToggleHidden, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; isNew?: boolean; hidden?: boolean; selected?: boolean; onToggleBookmark: Toggle; onToggleHidden?: (id: string) => void; onOpenStory?: () => void }) {
+function HeroCard({ item, bookmarked, read = false, isNew = false, hidden = false, showTags = false, selected = false, onToggleBookmark, onToggleHidden, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; isNew?: boolean; hidden?: boolean; showTags?: boolean; selected?: boolean; onToggleBookmark: Toggle; onToggleHidden?: (id: string) => void; onOpenStory?: () => void }) {
   return (
     <Card data-selected={selected || undefined} className={cn("relative h-full overflow-hidden border-0 bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-950/20 dark:to-amber-950/20 transition-[box-shadow] hover:shadow-md", read && "opacity-75", selected && "ring-2 ring-orange-500 ring-offset-1", cardFocusRing)}>
       <CardContent className="min-w-0 p-6 md:p-8">
@@ -203,6 +222,7 @@ function HeroCard({ item, bookmarked, read = false, isNew = false, hidden = fals
         {item.text && (
           <p className="mb-4 line-clamp-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{item.text}</p>
         )}
+        <TagChips item={item} showTags={showTags} className="mb-3" />
         <div className="flex items-center gap-4 text-sm text-muted-foreground">
           <CommentsLink item={item} withLabel />
           <span className="inline-flex items-center gap-1">
@@ -229,7 +249,7 @@ function HeroCard({ item, bookmarked, read = false, isNew = false, hidden = fals
   );
 }
 
-function CompactCard({ item, bookmarked, read = false, isNew = false, hidden = false, selected = false, onToggleBookmark, onToggleHidden, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; isNew?: boolean; hidden?: boolean; selected?: boolean; onToggleBookmark: Toggle; onToggleHidden?: (id: string) => void; onOpenStory?: () => void }) {
+function CompactCard({ item, bookmarked, read = false, isNew = false, hidden = false, showTags = false, selected = false, onToggleBookmark, onToggleHidden, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; isNew?: boolean; hidden?: boolean; showTags?: boolean; selected?: boolean; onToggleBookmark: Toggle; onToggleHidden?: (id: string) => void; onOpenStory?: () => void }) {
   return (
     <Card data-selected={selected || undefined} className={cn("group relative h-full min-w-0 transition-[box-shadow,border-color] hover:shadow-md hover:border-orange-200 dark:hover:border-orange-800", read && "opacity-75 hover:opacity-100", selected && "ring-2 ring-orange-500 ring-offset-1", cardFocusRing)}>
       <CardContent className="flex h-full min-w-0 flex-col p-4">
@@ -289,6 +309,7 @@ function CompactCard({ item, bookmarked, read = false, isNew = false, hidden = f
             <img src={item.image} alt="" loading="lazy" className="h-16 w-24 shrink-0 rounded-md object-cover" />
           )}
         </div>
+        <TagChips item={item} showTags={showTags} className="pt-2" />
         <div className="flex min-w-0 items-center justify-between pt-1 -mb-2">
           <span className="max-w-[55%] truncate text-[11px] text-muted-foreground">
             {sourceLabelOf(item)}{item.domain ? ` · ${item.domain}` : ""}
@@ -315,10 +336,10 @@ function CompactCard({ item, bookmarked, read = false, isNew = false, hidden = f
   );
 }
 
-const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, read = false, isNew = false, hidden = false, selected = false, onToggleBookmark, onToggleHidden, onOpenStory }: NewsCardProps) {
+const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, read = false, isNew = false, hidden = false, showTags = false, selected = false, onToggleBookmark, onToggleHidden, onOpenStory }: NewsCardProps) {
   return variant === "hero"
-    ? <HeroCard item={item} bookmarked={bookmarked} read={read} isNew={isNew} hidden={hidden} selected={selected} onToggleBookmark={onToggleBookmark} onToggleHidden={onToggleHidden} onOpenStory={onOpenStory} />
-    : <CompactCard item={item} bookmarked={bookmarked} read={read} isNew={isNew} hidden={hidden} selected={selected} onToggleBookmark={onToggleBookmark} onToggleHidden={onToggleHidden} onOpenStory={onOpenStory} />;
+    ? <HeroCard item={item} bookmarked={bookmarked} read={read} isNew={isNew} hidden={hidden} showTags={showTags} selected={selected} onToggleBookmark={onToggleBookmark} onToggleHidden={onToggleHidden} onOpenStory={onOpenStory} />
+    : <CompactCard item={item} bookmarked={bookmarked} read={read} isNew={isNew} hidden={hidden} showTags={showTags} selected={selected} onToggleBookmark={onToggleBookmark} onToggleHidden={onToggleHidden} onOpenStory={onOpenStory} />;
 });
 
 export { NewsCard };
