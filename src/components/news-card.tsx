@@ -1,8 +1,9 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Bookmark, Clock, MessageSquare, ArrowUp, Check, ExternalLink } from "lucide-react";
+import { Bookmark, Clock, MessageSquare, ArrowUp, Check, ExternalLink, Share2 } from "lucide-react";
+import { shareStory } from "@/lib/share";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn, timeAgo, formatNumber } from "@/lib/utils";
@@ -54,6 +55,38 @@ function BookmarkButton({ item, bookmarked, onToggleBookmark, className }: { ite
       aria-pressed={bookmarked}
     >
       <Bookmark className={cn("size-5", bookmarked && "fill-current")} aria-hidden="true" />
+    </Button>
+  );
+}
+
+function ShareButton({ item, className }: { item: NewsItem; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+
+  async function onShare(e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const result = await shareStory(item.id, item.title);
+    if (result === "failed") return;
+    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopied(false), 2000);
+  }
+
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      onClick={onShare}
+      className={cn("relative z-10 size-11 shrink-0", copied && "text-orange-500", className)}
+      aria-label={copied ? "Link copied" : `Share ${item.title}`}
+      title={copied ? "Link copied" : undefined}
+    >
+      {copied ? <Check className="size-5" aria-hidden="true" /> : <Share2 className="size-5" aria-hidden="true" />}
     </Button>
   );
 }
@@ -154,6 +187,7 @@ function HeroCard({ item, bookmarked, read = false, selected = false, onToggleBo
               <ExternalLink className="size-4" aria-hidden="true" />
             </a>
           )}
+          <ShareButton item={item} className="-mr-1" />
           <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className={item.url ? "-mr-2" : "ml-auto -mr-2"} />
         </div>
       </CardContent>
@@ -228,6 +262,7 @@ function CompactCard({ item, bookmarked, read = false, selected = false, onToggl
                 <ExternalLink className="size-4" aria-hidden="true" />
               </a>
             )}
+            <ShareButton item={item} className="-mr-1" />
             <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className="-mr-2" />
           </span>
         </div>

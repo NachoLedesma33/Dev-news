@@ -340,6 +340,10 @@ function HomeContent() {
         case "r":
           if (selected) toggleRead(selected.id, selected);
           break;
+        case "y":
+          // Reuse the selected card's own share button so feedback stays in the card.
+          document.querySelector<HTMLButtonElement>('[data-selected] button[aria-label^="Share"]')?.click();
+          break;
         case "u":
           selectUnreadOnly(!unreadOnly);
           break;

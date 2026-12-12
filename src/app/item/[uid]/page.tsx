@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUp, Bookmark, Check, Clock, ExternalLink, Eye, EyeOff, MessageSquare } from "lucide-react";
+import { ArrowLeft, ArrowUp, Bookmark, Check, Clock, ExternalLink, Eye, EyeOff, MessageSquare, Share2 } from "lucide-react";
+import { shareStory } from "@/lib/share";
 import { Navbar } from "@/components/navbar";
 import { NewsCard } from "@/components/news-card";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,8 @@ export default function ItemPage() {
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [search, setSearch] = useState("");
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { bookmarks, toggleBookmark } = useBookmarks();
@@ -266,6 +269,21 @@ export default function ItemPage() {
                 >
                   {read ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
                   {read ? "Mark unread" : "Mark read"}
+                </Button>
+                <Button
+                  variant="outline"
+                  className={cn("h-11 gap-2 sm:h-10", copied && "text-orange-500")}
+                  aria-label={copied ? "Link copied" : "Share story"}
+                  onClick={async () => {
+                    const result = await shareStory(item.id, item.title);
+                    if (result === "failed") return;
+                    setCopied(true);
+                    if (copyTimer.current) clearTimeout(copyTimer.current);
+                    copyTimer.current = setTimeout(() => setCopied(false), 2000);
+                  }}
+                >
+                  {copied ? <Check className="size-4" aria-hidden="true" /> : <Share2 className="size-4" aria-hidden="true" />}
+                  {copied ? "Copied" : "Share"}
                 </Button>
               </div>
             </article>
