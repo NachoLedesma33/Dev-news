@@ -1,39 +1,58 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
+import type { NewsItem } from "@/types/news";
 
-const STORAGE_KEY = "devnews-bookmarks";
+// v2 stores full item snapshots: bookmarking by ID alone loses the story
+// as soon as it rotates out of the fetched top-30.
+const STORAGE_KEY = "devnews-bookmarks-v2";
 
-function loadBookmarks(): Set<number> {
-  if (typeof window === "undefined") return new Set();
+function loadBookmarks(): NewsItem[] {
+  if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return new Set<number>(raw ? JSON.parse(raw) : []);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is NewsItem =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as NewsItem).id === "number" &&
+        typeof (item as NewsItem).title === "string"
+    );
   } catch {
-    return new Set();
+    return [];
   }
 }
 
-function saveBookmarks(ids: Set<number>) {
+function saveBookmarks(items: NewsItem[]) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([...ids]));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
   } catch {
     console.warn("Failed to save bookmarks to localStorage");
   }
 }
 
 export function useBookmarks() {
-  const [bookmarks, setBookmarks] = useState<Set<number>>(loadBookmarks);
+  const [bookmarkItems, setBookmarkItems] = useState<NewsItem[]>(loadBookmarks);
 
-  const toggleBookmark = useCallback((id: number) => {
-    setBookmarks((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+  const toggleBookmark = useCallback((id: number, item?: NewsItem) => {
+    setBookmarkItems((prev) => {
+      const exists = prev.some((b) => b.id === id);
+      let next: NewsItem[];
+      if (exists) {
+        next = prev.filter((b) => b.id !== id);
+      } else if (item) {
+        next = [item, ...prev];
+      } else {
+        return prev;
+      }
       saveBookmarks(next);
       return next;
     });
   }, []);
 
-  return { bookmarks, toggleBookmark };
+  const bookmarks = useMemo(() => new Set(bookmarkItems.map((b) => b.id)), [bookmarkItems]);
+
+  return { bookmarks, bookmarkItems, toggleBookmark };
 }

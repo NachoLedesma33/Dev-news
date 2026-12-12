@@ -1,5 +1,7 @@
 import asyncio
+import html
 import json
+import re
 import threading
 from datetime import datetime, timezone
 
@@ -21,6 +23,14 @@ def _clear_expired_cache() -> None:
         if now - _cache_timestamp > CACHE_TTL_SECONDS:
             STORY_CACHE.clear()
             _cache_timestamp = now
+
+
+_TAG_RE = re.compile(r"<[^>]*>")
+
+
+def strip_html(raw: str) -> str:
+    """HN text/title arrive HTML-encoded. Strip tags + decode entities (parity with Next route)."""
+    return re.sub(r"\s+", " ", html.unescape(_TAG_RE.sub(" ", raw))).strip()
 
 
 async def fetch_top_story_ids(client: httpx.AsyncClient) -> list[int]:
@@ -57,13 +67,17 @@ async def get_top_stories(limit: int = 30) -> list[dict]:
 
     sem = asyncio.Semaphore(CONCURRENCY_LIMIT)
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=8.0) as client:
         ids = await fetch_top_story_ids(client)
 
         tasks = [fetch_story(client, sid, sem) for sid in ids[:limit]]
         results = await asyncio.gather(*tasks)
 
+    # Preserve HN ranking order (topstories is already ranked) — do NOT re-sort by time.
     items = [r for r in results if r is not None]
-
-    items.sort(key=lambda x: x.get("time", 0), reverse=True)
+    for item in items:
+        if item.get("title"):
+            item["title"] = strip_html(item["title"])
+        if item.get("text"):
+            item["text"] = strip_html(item["text"])
     return items

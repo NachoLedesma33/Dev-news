@@ -12,6 +12,8 @@ class NewsItem(BaseModel):
     url: str | None = None
     text: str | None = None
     comments: int
+    discussUrl: str | None = None
+    domain: str | None = None
 
     @field_validator("published", mode="before")
     @classmethod

@@ -9,7 +9,7 @@ import type { NewsItem } from "@/types/news";
 interface NewsTableProps {
   items: NewsItem[];
   bookmarks: Set<number>;
-  onToggleBookmark: (id: number) => void;
+  onToggleBookmark: (id: number, item?: NewsItem) => void;
 }
 
 export const NewsTable = memo(function NewsTable({ items, bookmarks, onToggleBookmark }: NewsTableProps) {
@@ -75,7 +75,7 @@ export const NewsTable = memo(function NewsTable({ items, bookmarks, onToggleBoo
               </td>
               <td className="px-3 py-2.5 text-center">
                 <button
-                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggleBookmark(item.id); }}
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggleBookmark(item.id, item); }}
                   className={cn(
                     "text-muted-foreground hover:text-orange-500 transition-colors",
                     bookmarks.has(item.id) && "text-orange-500"

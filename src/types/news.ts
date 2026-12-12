@@ -7,4 +7,7 @@ export interface NewsItem {
   url: string | null;
   text: string | null;
   comments: number;
+  /** Link to the HN discussion. Always present for HN items. */
+  discussUrl?: string;
+  domain?: string | null;
 }
