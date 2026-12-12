@@ -654,7 +654,37 @@ function timestampOf(published: string): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
+// Slice 10: mixed "All sources" timeline. Each source contributes its first page
+// (HN Top), merged newest-first; scores stay per-source on the cards (never summed).
+// Pages are windows over that merged pool, and one source failing never empties the rest.
+async function fetchAll(query: string, page = 1, since: SinceKey = "all"): Promise<NewsItem[]> {
+  const settled = await Promise.allSettled([
+    query ? searchStories("top", query, 1, since) : fetchFeedStories("top", 1, since),
+    fetchLobsters(query, 1, since),
+    fetchDevTo(query, 1, since),
+    fetchGithubReleases(query, 1, since),
+    fetchRss(query, 1, since),
+  ]);
+  const collected = settled.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  if (!collected.length) throw new Error("All sources unavailable");
+  collected.sort((a, b) => timestampOf(b.published) - timestampOf(a.published));
+  const seen = new Set<string>();
+  const deduped = collected.filter((item) => {
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+  return deduped.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+}
+
 async function fetchSingleItem(source: SourceKey, uid: string): Promise<NewsItem | null> {
+  if (source === "all") {
+    // Mixed-feed cards carry their real source in the uid prefix — detail resolves by that.
+    const derived = uid.split(":")[0];
+    return derived && derived !== "all" && SOURCE_KEYS.includes(derived as SourceKey)
+      ? fetchSingleItem(derived as SourceKey, uid)
+      : null;
+  }
   const prefix = `${source}:`;
   if (!uid.startsWith(prefix)) return null;
   const rest = uid.slice(prefix.length);
@@ -851,8 +881,8 @@ export async function GET(request: Request) {
       const item = await fetchSingleItem(source, itemParam);
       if (!item) return Response.json({ error: "Not found" }, { status: 404 });
       const [related, comments] = await Promise.all([
-        fetchRelated(source, item.id),
-        fetchComments(source, itemParam),
+        fetchRelated(item.source, item.id),
+        fetchComments(item.source, itemParam),
       ]);
       return Response.json({ item, related, comments });
     } catch (error) {
@@ -888,6 +918,9 @@ export async function GET(request: Request) {
         break;
       case "rss":
         stories = await fetchRss(query, page, since);
+        break;
+      case "all":
+        stories = await fetchAll(query, page, since);
         break;
       default:
         stories = query ? await searchStories(feed, query, page, since) : await fetchFeedStories(feed, page, since);

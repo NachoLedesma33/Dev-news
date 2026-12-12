@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from hn_app.schemas.news import NewsItem
 from hn_app.services.hn_service import (
+    fetch_all,
     fetch_comments,
     fetch_devto,
     fetch_github_releases,
@@ -27,11 +28,13 @@ def _domain(url: str | None) -> str | None:
 
 def _to_item(item: dict, source: str) -> NewsItem:
     raw_id = item["id"]
-    is_hn = source == "hn"
+    # Mixed "all" lists carry the real per-item source; scores/labels stay per-source.
+    effective_source = (item.get("source") or "hn") if source == "all" else source
+    is_hn = effective_source == "hn"
     author = item.get("author") or item.get("by") or "unknown"
     return NewsItem(
         id=raw_id if isinstance(raw_id, str) else f"hn:{raw_id}",
-        source=source,
+        source=effective_source,
         title=item["title"],
         points=item.get("points", item.get("score", 0)),
         scoreLabel=item.get("scoreLabel") or ("points" if is_hn else None),
@@ -60,7 +63,7 @@ router = APIRouter(prefix="/api", tags=["news"])
 async def list_news(
     feed: str = Query(default="top", pattern="^(top|new|best|ask|show|job)$"),
     q: str = Query(default=""),
-    source: str = Query(default="hn", pattern="^(hn|lobsters|devto|github|rss)$"),
+    source: str = Query(default="hn", pattern="^(all|hn|lobsters|devto|github|rss)$"),
     item: str = Query(default=""),
     page: int = Query(default=1),
     since: str = Query(default="all", pattern="^(all|24h|7d|30d)$"),
@@ -76,9 +79,9 @@ async def list_news(
             if not raw_item:
                 return JSONResponse(status_code=404, content={"error": "Not found"})
             detail_item = _to_item(raw_item, source)
-            related_raw = await fetch_related(source, detail_item.id)
-            related = [_to_item(r, source) for r in related_raw if r.get("id") and r.get("title")]
-            comments_raw = await fetch_comments(source, item_param)
+            related_raw = await fetch_related(detail_item.source, detail_item.id)
+            related = [_to_item(r, detail_item.source) for r in related_raw if r.get("id") and r.get("title")]
+            comments_raw = await fetch_comments(detail_item.source, item_param)
             comments = [c for c in comments_raw if c.get("id") and c.get("text")]
             return {"item": detail_item, "related": related, "comments": comments}
         except Exception as exc:  # noqa: BLE001 — mirror Next route error envelope
@@ -99,6 +102,8 @@ async def list_news(
             raw = await fetch_github_releases(query, page, since)
         elif source == "rss":
             raw = await fetch_rss(query, page, since)
+        elif source == "all":
+            raw = await fetch_all(query, page, since)
         else:
             raw = (
                 await search_stories(query, feed, page=page, since=since)

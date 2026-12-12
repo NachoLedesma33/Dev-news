@@ -3,10 +3,11 @@ export const PAGE_SIZE = 30;
 export const FEED_KEYS = ["top", "new", "best", "ask", "show", "job"] as const;
 export type FeedKey = (typeof FEED_KEYS)[number];
 
-export const SOURCE_KEYS = ["hn", "lobsters", "devto", "github", "rss"] as const;
+export const SOURCE_KEYS = ["all", "hn", "lobsters", "devto", "github", "rss"] as const;
 export type SourceKey = (typeof SOURCE_KEYS)[number];
 
 export const SOURCE_LABELS: Record<SourceKey, string> = {
+  all: "All sources",
   hn: "Hacker News",
   lobsters: "Lobsters",
   devto: "DEV.to",

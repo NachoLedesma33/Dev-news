@@ -555,6 +555,48 @@ async def fetch_rss(query: str = "", page: int = 1, since: str = "all") -> list[
     return filtered[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
 
 
+# --- Slice 10: mixed "All sources" timeline (parity with Next route fetchAll) ---
+# Each source contributes its first page (HN Top); merged newest-first, deduped by
+# namespaced id, pages are windows over the merged pool. One failing source is skipped.
+
+
+async def fetch_all(query: str = "", page: int = 1, since: str = "all") -> list[dict]:
+    hn_coro = (
+        search_stories(query, "top", page=1, since=since)
+        if query
+        else get_top_stories(feed="top", page=1, since=since)
+    )
+    results = await asyncio.gather(
+        hn_coro,
+        fetch_lobsters(query, 1, since),
+        fetch_devto(query, 1, since),
+        fetch_github_releases(query, 1, since),
+        fetch_rss(query, 1, since),
+        return_exceptions=True,
+    )
+    labels = ["hn", "lobsters", "devto", "github", "rss"]
+    collected: list[dict] = []
+    for label, result in zip(labels, results, strict=False):
+        if isinstance(result, Exception) or not isinstance(result, list):
+            continue
+        for raw in result:
+            item = dict(raw)
+            item.setdefault("source", label)
+            collected.append(item)
+    if not collected:
+        raise RuntimeError("All sources unavailable")
+    collected.sort(key=lambda x: x.get("time") or 0, reverse=True)
+    seen: set[str] = set()
+    deduped: list[dict] = []
+    for item in collected:
+        key = _namespaced_id(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+    return deduped[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
+
+
 # --- Slice 5: single-item detail (parity with Next route ?item=) ---
 
 
@@ -564,6 +606,12 @@ def _namespaced_id(item: dict) -> str:
 
 
 async def fetch_single_item(source: str, uid: str) -> dict | None:
+    if source == "all":
+        # Mixed-feed cards carry their real source in the uid prefix — detail resolves by that.
+        derived = uid.split(":", 1)[0]
+        if derived in ("hn", "lobsters", "devto", "github", "rss"):
+            return await fetch_single_item(derived, uid)
+        return None
     prefix = f"{source}:"
     if not uid.startswith(prefix):
         return None

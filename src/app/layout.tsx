@@ -4,7 +4,7 @@ import { Footer } from "@/components/footer";
 
 export const metadata: Metadata = {
   title: "Dev-News",
-  description: "Top stories from Hacker News in a clean, readable format",
+  description: "Developer news from Hacker News, Lobsters, DEV.to, GitHub Releases and RSS — with in-app reading, comments and date filters",
   icons: { icon: "/favicon.png" },
   other: { "color-scheme": "light dark" },
 };

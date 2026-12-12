@@ -27,6 +27,7 @@ function parseFeed(raw: string | null): FeedKey {
 }
 
 const SOURCES: { key: SourceKey; hero: string }[] = [
+  { key: "all", hero: "Latest across all sources" },
   { key: "hn", hero: "" },
   { key: "lobsters", hero: "Hottest on Lobsters" },
   { key: "devto", hero: "Top DEV article" },
@@ -138,13 +139,14 @@ function HomeContent() {
   const stats = useMemo(() => {
     const pool = filtered;
     const totalComments = pool.reduce((sum, n) => sum + n.comments, 0);
-    const avgPoints = pool.length ? Math.round(pool.reduce((sum, n) => sum + n.points, 0) / pool.length) : 0;
+    // Points are per-source units — never average them across the mixed "All" timeline.
+    const avgPoints = pool.length && source !== "all" ? Math.round(pool.reduce((sum, n) => sum + n.points, 0) / pool.length) : 0;
     const mostDiscussed = pool.reduce<typeof pool[number] | null>(
       (best, n) => (best === null || n.comments > best.comments ? n : best),
       null
     );
     return { totalComments, avgPoints, mostDiscussed };
-  }, [filtered]);
+  }, [filtered, source]);
 
   const baseCount = showBookmarks ? bookmarkItems.length : items.length;
   const heroLabel = showBookmarks
