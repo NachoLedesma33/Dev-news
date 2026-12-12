@@ -78,6 +78,7 @@ function HomeContent() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark, clearBookmarks, importBookmarks } = useBookmarks();
@@ -192,6 +193,22 @@ function HomeContent() {
     }, 5 * 60_000);
     return () => clearInterval(id);
   }, [refetch]);
+
+  // Infinite scroll: preload the next page shortly before the sentinel enters
+  // view. loadMore() itself no-ops while loading or when there is no next page;
+  // a failed page stops auto-loading so the manual retry button stays in charge.
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || showBookmarks || loadMoreError) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) loadMore();
+      },
+      { rootMargin: "800px 0px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [loadMore, showBookmarks, loadMoreError]);
 
   // Pool before the client-only unread filter: bookmarks need local search/date
   // filtering, live feeds are already filtered server-side.
@@ -692,6 +709,12 @@ function HomeContent() {
 
             {!showBookmarks && (hasMore || loadingMore || loadMoreError) && (
               <div className="mt-8 flex flex-col items-center gap-2">
+                <div ref={loadMoreSentinelRef} aria-hidden="true" className="h-px w-full" />
+                {loadingMore && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Loading more stories…
+                  </p>
+                )}
                 <Button
                   variant="outline"
                   onClick={loadMore}
