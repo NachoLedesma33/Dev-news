@@ -1,9 +1,9 @@
 from urllib.parse import urlparse
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from hn_app.schemas.news import NewsItem
-from hn_app.services.hn_service import get_top_stories
+from hn_app.services.hn_service import get_top_stories, search_stories
 
 
 def _domain(url: str | None) -> str | None:
@@ -16,8 +16,12 @@ router = APIRouter(prefix="/api", tags=["news"])
 
 
 @router.get("/news", response_model=list[NewsItem])
-async def list_news():
-    raw = await get_top_stories(limit=30)
+async def list_news(
+    feed: str = Query(default="top", pattern="^(top|new|best|ask|show|job)$"),
+    q: str = Query(default=""),
+):
+    query = q.strip()
+    raw = await search_stories(query, feed) if query else await get_top_stories(limit=30, feed=feed)
     return [
         NewsItem(
             id=item["id"],

@@ -1,3 +1,6 @@
+export const FEED_KEYS = ["top", "new", "best", "ask", "show", "job"] as const;
+export type FeedKey = (typeof FEED_KEYS)[number];
+
 export interface NewsItem {
   id: number;
   title: string;

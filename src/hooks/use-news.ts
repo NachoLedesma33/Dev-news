@@ -1,49 +1,67 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import type { NewsItem } from "@/types/news";
+import { useState, useEffect, useCallback, useRef } from "react";
+import type { FeedKey, NewsItem } from "@/types/news";
 import { fetchNews } from "@/services/news-api";
 import { mockNews } from "@/lib/mock-data";
 
 interface UseNewsResult {
   items: NewsItem[];
   loading: boolean;
+  refreshing: boolean;
   error: string | null;
+  updatedAt: string | null;
   refetch: () => void;
 }
 
-export function useNews(): UseNewsResult {
+export function useNews(feed: FeedKey = "top", query = "", enabled = true): UseNewsResult {
   const [items, setItems] = useState<NewsItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const hasLoadedRef = useRef(false);
 
   const refetch = useCallback(() => setReloadKey((k) => k + 1), []);
 
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     let cancelled = false;
 
     async function load() {
-      setLoading(true);
+      // Keep previous content visible on feed/search/refresh changes — skeleton only on first load.
+      if (hasLoadedRef.current) setRefreshing(true);
+      else setLoading(true);
       try {
-        const data = await fetchNews();
+        const data = await fetchNews(feed, query);
         if (!cancelled) {
           setItems(data);
           setError(null);
+          setUpdatedAt(new Date().toISOString());
+          hasLoadedRef.current = true;
         }
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Failed to fetch");
-          setItems(mockNews);
+          setItems((prev) => (prev.length ? prev : mockNews));
+          hasLoadedRef.current = true;
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     }
 
     load();
     return () => { cancelled = true; };
-  }, [reloadKey]);
+  }, [feed, query, enabled, reloadKey]);
 
-  return { items, loading, error, refetch };
+  return { items, loading, refreshing, error, updatedAt, refetch };
 }

@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import { Suspense, useState, useMemo, useCallback, useEffect } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { RefreshCw } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { NewsCard } from "@/components/news-card";
 import { EntranceWrapper } from "@/components/entrance-wrapper";
@@ -8,22 +10,80 @@ import { useBookmarks } from "@/hooks/use-bookmarks";
 import { useNews } from "@/hooks/use-news";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Button } from "@/components/ui/button";
-import { formatNumber } from "@/lib/utils";
+import { cn, formatNumber, timeAgo } from "@/lib/utils";
+import { FEED_KEYS, type FeedKey } from "@/types/news";
 
-export default function Home() {
-  const { items, loading, error, refetch } = useNews();
-  const [showBookmarks, setShowBookmarks] = useState(false);
-  const [searchInput, setSearchInput] = useState("");
+const FEEDS: { key: FeedKey; label: string; hero: string }[] = [
+  { key: "top", label: "Top", hero: "Top story" },
+  { key: "new", label: "New", hero: "Newest story" },
+  { key: "best", label: "Best", hero: "Best story" },
+  { key: "ask", label: "Ask HN", hero: "Top Ask HN" },
+  { key: "show", label: "Show HN", hero: "Top Show HN" },
+  { key: "job", label: "Jobs", hero: "Top job posting" },
+];
+
+function parseFeed(raw: string | null): FeedKey {
+  return FEED_KEYS.includes(raw as FeedKey) ? (raw as FeedKey) : "top";
+}
+
+function HomeContent() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [feed, setFeed] = useState<FeedKey>(() => parseFeed(searchParams.get("feed")));
+  const [showBookmarks, setShowBookmarks] = useState(() => searchParams.get("bookmarks") === "1");
+  const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark } = useBookmarks();
+  // Server (Algolia) does the search for live feeds; bookmarks are filtered locally from snapshots.
+  const { items, loading, refreshing, error, updatedAt, refetch } = useNews(feed, searchQuery, !showBookmarks);
 
-  const onToggleBookmarks = useCallback(() => setShowBookmarks((v) => !v), []);
+  const syncUrl = useCallback((patch: Record<string, string | null | undefined>) => {
+    const params = new URLSearchParams(window.location.search);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
+      if (value) params.set(key, value);
+      else params.delete(key);
+    }
+    const qs = params.toString();
+    const next = qs ? `${pathname}?${qs}` : pathname;
+    if (next === window.location.pathname + window.location.search) return;
+    router.replace(next, { scroll: false });
+  }, [pathname, router]);
+
+  // Debounced search -> ?q= so searches are shareable / back-button friendly.
+  useEffect(() => {
+    syncUrl({ q: searchQuery.trim() ? searchQuery.trim() : null });
+  }, [searchQuery, syncUrl]);
+
+  const setBookmarksMode = useCallback((value: boolean) => {
+    setShowBookmarks(value);
+    syncUrl({ bookmarks: value ? "1" : null });
+  }, [syncUrl]);
+
+  const onToggleBookmarks = useCallback(() => setBookmarksMode(!showBookmarks), [setBookmarksMode, showBookmarks]);
+
+  const selectFeed = useCallback((next: FeedKey) => {
+    setFeed(next);
+    // Single batched URL patch: consecutive syncUrl calls would each read the pre-navigation location.
+    syncUrl({ feed: next === "top" ? null : next, bookmarks: showBookmarks ? null : undefined });
+    if (showBookmarks) setShowBookmarks(false);
+  }, [syncUrl, showBookmarks]);
+
+  // Auto-refresh live feed every 5 min while the tab is visible.
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!document.hidden) refetch();
+    }, 5 * 60_000);
+    return () => clearInterval(id);
+  }, [refetch]);
 
   const filtered = useMemo(() => {
     // Bookmarks come from stored snapshots (survive feed rotation), not the current feed.
     let result = showBookmarks ? bookmarkItems : items;
 
-    if (searchQuery.trim()) {
+    // Live feeds are already filtered server-side by Algolia; only snapshots need local filtering.
+    if (showBookmarks && searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter(
         (n) =>
@@ -38,16 +98,20 @@ export default function Home() {
   }, [showBookmarks, searchQuery, bookmarkItems, items]);
 
   const stats = useMemo(() => {
-    const totalComments = items.reduce((sum, n) => sum + n.comments, 0);
-    const avgPoints = items.length ? Math.round(items.reduce((sum, n) => sum + n.points, 0) / items.length) : 0;
-    const mostDiscussed = items.reduce<typeof items[number] | null>(
+    const source = showBookmarks ? bookmarkItems : items;
+    const totalComments = source.reduce((sum, n) => sum + n.comments, 0);
+    const avgPoints = source.length ? Math.round(source.reduce((sum, n) => sum + n.points, 0) / source.length) : 0;
+    const mostDiscussed = source.reduce<typeof source[number] | null>(
       (best, n) => (best === null || n.comments > best.comments ? n : best),
       null
     );
     return { totalComments, avgPoints, mostDiscussed };
-  }, [items]);
+  }, [showBookmarks, bookmarkItems, items]);
 
   const baseCount = showBookmarks ? bookmarkItems.length : items.length;
+  const heroLabel = searchQuery.trim() && !showBookmarks
+    ? "Top result"
+    : (FEEDS.find((f) => f.key === feed)?.hero ?? "Top story");
 
   const [hero, ...rest] = filtered;
 
@@ -86,6 +150,7 @@ export default function Home() {
         onToggleBookmarks={onToggleBookmarks}
         searchQuery={searchInput}
         onSearchChange={setSearchInput}
+        bookmarkCount={bookmarks.size}
       />
 
       <main className="mx-auto max-w-6xl px-4 py-6">
@@ -102,12 +167,53 @@ export default function Home() {
           </div>
         )}
 
+        <div className="mb-6 flex flex-wrap items-center gap-1.5" role="group" aria-label="News feed">
+          {FEEDS.map((f) => {
+            const active = !showBookmarks && feed === f.key;
+            return (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => selectFeed(f.key)}
+                aria-pressed={active}
+                className={cn(
+                  "h-10 rounded-full border px-3.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
+                  active
+                    ? "border-orange-500 bg-orange-500 text-white"
+                    : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
+                )}
+              >
+                {f.label}
+              </button>
+            );
+          })}
+          <div className="ml-auto flex items-center gap-2">
+            {refreshing && (
+              <span role="status" className="text-xs text-muted-foreground">Updating…</span>
+            )}
+            {updatedAt && !showBookmarks && !searchQuery.trim() && (
+              <span className="hidden text-xs text-muted-foreground sm:inline">Updated {timeAgo(updatedAt)}</span>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-10 gap-1.5"
+              onClick={refetch}
+              disabled={refreshing || showBookmarks}
+              aria-label="Refresh stories"
+            >
+              <RefreshCw className={cn("size-4", refreshing && "animate-spin")} aria-hidden="true" />
+              Refresh
+            </Button>
+          </div>
+        </div>
+
         {filtered.length === 0 ? (
           showBookmarks && bookmarkItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
               <p className="text-lg font-medium text-foreground">No bookmarks yet</p>
               <p className="text-sm">Tap the bookmark icon on any story to save it here.</p>
-              <Button variant="outline" className="mt-2" onClick={() => setShowBookmarks(false)}>
+              <Button variant="outline" className="mt-2" onClick={() => setBookmarksMode(false)}>
                 Browse stories
               </Button>
             </div>
@@ -122,7 +228,7 @@ export default function Home() {
                   </Button>
                 )}
                 {showBookmarks && (
-                  <Button variant="outline" onClick={() => setShowBookmarks(false)}>
+                  <Button variant="outline" onClick={() => setBookmarksMode(false)}>
                     Show all stories
                   </Button>
                 )}
@@ -135,7 +241,7 @@ export default function Home() {
               <EntranceWrapper as="section" className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-4">
                 <div className="lg:col-span-3">
                   <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Top story
+                    {heroLabel}
                   </h2>
                   <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} onToggleBookmark={toggleBookmark} />
                 </div>
@@ -171,7 +277,7 @@ export default function Home() {
 
             <EntranceWrapper as="section">
               <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground font-mono">
-                More stories
+                {searchQuery.trim() && !showBookmarks ? "More results" : "More stories"}
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {rest.map((item) => (
@@ -183,5 +289,34 @@ export default function Home() {
         )}
       </main>
     </div>
+  );
+}
+
+function HomeFallback() {
+  return (
+    <div aria-hidden="true">
+      <div className="h-12 border-b bg-background" />
+      <main className="mx-auto max-w-6xl space-y-4 px-4 py-6">
+        <div className="h-10 w-72 animate-pulse bg-muted" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+          <div className="h-64 animate-pulse bg-muted lg:col-span-3" />
+          <div className="h-64 animate-pulse bg-muted" />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="h-40 animate-pulse rounded-xl bg-muted" />
+          ))}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+// useSearchParams (URL state) requires a Suspense boundary in Next.js.
+export default function Home() {
+  return (
+    <Suspense fallback={<HomeFallback />}>
+      <HomeContent />
+    </Suspense>
   );
 }
