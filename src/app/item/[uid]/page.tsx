@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, ArrowUp, Bookmark, Check, Clock, ExternalLink, Eye, EyeOff, MessageSquare, Share2, Type } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUp, Bookmark, Check, ChevronDown, ChevronRight, Clock, ExternalLink, Eye, EyeOff, MessageSquare, Share2, Type } from "lucide-react";
 import { shareStory } from "@/lib/share";
 import { loadStoryQueue, storeStoryQueue } from "@/lib/story-nav";
 import { Navbar } from "@/components/navbar";
@@ -72,6 +72,53 @@ export default function ItemPage() {
   // List the story was opened from (home / shelf / related), for prev-next nav.
   const [storyQueue] = useState(loadStoryQueue);
   const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(loadReaderPrefs);
+  const [collapsedComments, setCollapsedComments] = useState<Set<string>>(new Set());
+
+  // Comments arrive as a flat list ordered parents-first: a comment's replies are
+  // the following entries with greater depth, until depth drops back to its level.
+  const commentDescendants = useMemo(() => {
+    const counts = new Map<string, number>();
+    comments.forEach((c, i) => {
+      let n = 0;
+      for (let j = i + 1; j < comments.length; j++) {
+        if (comments[j].depth <= c.depth) break;
+        n++;
+      }
+      counts.set(c.id, n);
+    });
+    return counts;
+  }, [comments]);
+
+  const visibleComments = useMemo(() => {
+    const out: NewsComment[] = [];
+    let hiddenUnderDepth = -1;
+    for (const c of comments) {
+      if (hiddenUnderDepth >= 0) {
+        if (c.depth > hiddenUnderDepth) continue;
+        hiddenUnderDepth = -1;
+      }
+      out.push(c);
+      if (collapsedComments.has(c.id)) hiddenUnderDepth = c.depth;
+    }
+    return out;
+  }, [comments, collapsedComments]);
+
+  const hasCollapsibleComments = comments.some((c) => (commentDescendants.get(c.id) ?? 0) > 0);
+  const topLevelCollapsibleIds = comments.filter((c) => c.depth === 0 && (commentDescendants.get(c.id) ?? 0) > 0).map((c) => c.id);
+
+  function toggleComment(id: string) {
+    setCollapsedComments((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  // Fresh story (soft nav between stories) starts with every thread expanded.
+  useEffect(() => {
+    setCollapsedComments(new Set());
+  }, [comments]);
   const { bookmarks, toggleBookmark } = useBookmarks();
   const { readIds, markRead, toggleRead } = useReadItems();
 
@@ -431,36 +478,89 @@ export default function ItemPage() {
 
             {comments.length > 0 && (
               <section className="mt-10" aria-label="Discussion comments">
-                <h2 className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Discussion{comments.length >= 40 ? " · first 40" : ""}
-                </h2>
+                <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Discussion{comments.length >= 40 ? " · first 40" : ""}
+                  </h2>
+                  {collapsedComments.size > 0 && (
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {visibleComments.length} of {comments.length} shown
+                    </span>
+                  )}
+                  {hasCollapsibleComments && (
+                    <span className="ml-auto flex items-center gap-3">
+                      <button
+                        type="button"
+                        disabled={topLevelCollapsibleIds.every((id) => collapsedComments.has(id))}
+                        onClick={() => setCollapsedComments(new Set(topLevelCollapsibleIds))}
+                        className="rounded-sm text-xs font-medium text-muted-foreground hover:text-orange-600 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                      >
+                        Collapse all
+                      </button>
+                      <button
+                        type="button"
+                        disabled={collapsedComments.size === 0}
+                        onClick={() => setCollapsedComments(new Set())}
+                        className="rounded-sm text-xs font-medium text-muted-foreground hover:text-orange-600 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                      >
+                        Expand all
+                      </button>
+                    </span>
+                  )}
+                </div>
                 <ul className="space-y-4">
-                  {comments.map((c) => (
-                    <li
-                      key={c.id}
-                      className="border-l border-border pl-4"
-                      style={c.depth > 0 ? { marginLeft: c.depth * 16 } : undefined}
-                    >
-                      <div className="text-sm">
-                        {c.authorUrl ? (
-                          <a
-                            href={c.authorUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-medium rounded-sm text-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                  {visibleComments.map((c) => {
+                    const replies = commentDescendants.get(c.id) ?? 0;
+                    const isCollapsed = collapsedComments.has(c.id);
+                    return (
+                      <li
+                        key={c.id}
+                        className="border-l border-border pl-4"
+                        style={c.depth > 0 ? { marginLeft: c.depth * 16 } : undefined}
+                      >
+                        <div className="flex items-start gap-1 text-sm">
+                          {replies > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => toggleComment(c.id)}
+                              aria-expanded={!isCollapsed}
+                              aria-label={isCollapsed ? `Expand replies by ${c.author}` : `Collapse replies by ${c.author}`}
+                              className="-ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                            >
+                              {isCollapsed ? <ChevronRight className="size-4" aria-hidden="true" /> : <ChevronDown className="size-4" aria-hidden="true" />}
+                            </button>
+                          )}
+                          <div className="min-w-0">
+                            {c.authorUrl ? (
+                              <a
+                                href={c.authorUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-medium rounded-sm text-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                              >
+                                {c.author}
+                              </a>
+                            ) : (
+                              <span className="font-medium text-foreground">{c.author}</span>
+                            )}
+                            <span className="text-muted-foreground"> · {timeAgo(c.published)}</span>
+                          </div>
+                        </div>
+                        <p className={cn("mt-1 whitespace-pre-line text-foreground/90 [overflow-wrap:anywhere]", COMMENT_SIZE_CLASSES[readerPrefs.size], readerPrefs.serif && "font-serif")}>
+                          {c.text}
+                        </p>
+                        {isCollapsed && replies > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => toggleComment(c.id)}
+                            className="mt-1 rounded-sm text-xs font-medium text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                           >
-                            {c.author}
-                          </a>
-                        ) : (
-                          <span className="font-medium text-foreground">{c.author}</span>
+                            Show {replies} hidden {replies === 1 ? "reply" : "replies"}
+                          </button>
                         )}
-                        <span className="text-muted-foreground"> · {timeAgo(c.published)}</span>
-                      </div>
-                      <p className={cn("mt-1 whitespace-pre-line text-foreground/90 [overflow-wrap:anywhere]", COMMENT_SIZE_CLASSES[readerPrefs.size], readerPrefs.serif && "font-serif")}>
-                        {c.text}
-                      </p>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             )}
