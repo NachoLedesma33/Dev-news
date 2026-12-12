@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Bookmark, Clock, MessageSquare, ArrowUp, Check, ExternalLink, Share2 } from "lucide-react";
+import { Bookmark, Clock, MessageSquare, ArrowUp, Check, ExternalLink, Eye, EyeOff, Share2 } from "lucide-react";
 import { shareStory } from "@/lib/share";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,12 @@ function handleBookmark(e: React.MouseEvent, item: NewsItem, toggle: Toggle) {
   e.preventDefault();
   e.stopPropagation();
   toggle(item.id, item);
+}
+
+function handleHide(e: React.MouseEvent, id: string, toggle: (id: string) => void) {
+  e.preventDefault();
+  e.stopPropagation();
+  toggle(id);
 }
 
 function discussUrlOf(item: NewsItem): string | undefined {
@@ -39,8 +45,10 @@ interface NewsCardProps {
   bookmarked: boolean;
   read?: boolean;
   isNew?: boolean;
+  hidden?: boolean;
   selected?: boolean;
   onToggleBookmark: Toggle;
+  onToggleHidden?: (id: string) => void;
   /** Fired when the title link is activated, before navigating to the story. */
   onOpenStory?: () => void;
 }
@@ -58,6 +66,22 @@ function BookmarkButton({ item, bookmarked, onToggleBookmark, className }: { ite
       aria-pressed={bookmarked}
     >
       <Bookmark className={cn("size-5", bookmarked && "fill-current")} aria-hidden="true" />
+    </Button>
+  );
+}
+
+function HideButton({ item, hidden = false, onToggleHidden, className }: { item: NewsItem; hidden?: boolean; onToggleHidden?: (id: string) => void; className?: string }) {
+  if (!onToggleHidden) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      onClick={(e) => handleHide(e, item.id, onToggleHidden)}
+      className={cn("relative z-10 size-11 shrink-0", hidden && "text-orange-500", className)}
+      aria-label={hidden ? "Unhide story" : "Hide story"}
+      aria-pressed={hidden}
+    >
+      {hidden ? <Eye className="size-5" aria-hidden="true" /> : <EyeOff className="size-5" aria-hidden="true" />}
     </Button>
   );
 }
@@ -126,7 +150,7 @@ function AuthorByline({ item }: { item: NewsItem }) {
   );
 }
 
-function HeroCard({ item, bookmarked, read = false, isNew = false, selected = false, onToggleBookmark, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; isNew?: boolean; selected?: boolean; onToggleBookmark: Toggle; onOpenStory?: () => void }) {
+function HeroCard({ item, bookmarked, read = false, isNew = false, hidden = false, selected = false, onToggleBookmark, onToggleHidden, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; isNew?: boolean; hidden?: boolean; selected?: boolean; onToggleBookmark: Toggle; onToggleHidden?: (id: string) => void; onOpenStory?: () => void }) {
   return (
     <Card data-selected={selected || undefined} className={cn("relative h-full overflow-hidden border-0 bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-950/20 dark:to-amber-950/20 transition-[box-shadow] hover:shadow-md", read && "opacity-75", selected && "ring-2 ring-orange-500 ring-offset-1", cardFocusRing)}>
       <CardContent className="min-w-0 p-6 md:p-8">
@@ -196,15 +220,16 @@ function HeroCard({ item, bookmarked, read = false, isNew = false, selected = fa
               <ExternalLink className="size-4" aria-hidden="true" />
             </a>
           )}
+          <HideButton item={item} hidden={hidden} onToggleHidden={onToggleHidden} className={item.url ? "-mr-1" : "ml-auto -mr-1"} />
           <ShareButton item={item} className="-mr-1" />
-          <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className={item.url ? "-mr-2" : "ml-auto -mr-2"} />
+          <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className={item.url || onToggleHidden ? "-mr-2" : "ml-auto -mr-2"} />
         </div>
       </CardContent>
     </Card>
   );
 }
 
-function CompactCard({ item, bookmarked, read = false, isNew = false, selected = false, onToggleBookmark, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; isNew?: boolean; selected?: boolean; onToggleBookmark: Toggle; onOpenStory?: () => void }) {
+function CompactCard({ item, bookmarked, read = false, isNew = false, hidden = false, selected = false, onToggleBookmark, onToggleHidden, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; isNew?: boolean; hidden?: boolean; selected?: boolean; onToggleBookmark: Toggle; onToggleHidden?: (id: string) => void; onOpenStory?: () => void }) {
   return (
     <Card data-selected={selected || undefined} className={cn("group relative h-full min-w-0 transition-[box-shadow,border-color] hover:shadow-md hover:border-orange-200 dark:hover:border-orange-800", read && "opacity-75 hover:opacity-100", selected && "ring-2 ring-orange-500 ring-offset-1", cardFocusRing)}>
       <CardContent className="flex h-full min-w-0 flex-col p-4">
@@ -280,6 +305,7 @@ function CompactCard({ item, bookmarked, read = false, isNew = false, selected =
                 <ExternalLink className="size-4" aria-hidden="true" />
               </a>
             )}
+            <HideButton item={item} hidden={hidden} onToggleHidden={onToggleHidden} className="-mr-1" />
             <ShareButton item={item} className="-mr-1" />
             <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className="-mr-2" />
           </span>
@@ -289,10 +315,10 @@ function CompactCard({ item, bookmarked, read = false, isNew = false, selected =
   );
 }
 
-const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, read = false, isNew = false, selected = false, onToggleBookmark, onOpenStory }: NewsCardProps) {
+const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, read = false, isNew = false, hidden = false, selected = false, onToggleBookmark, onToggleHidden, onOpenStory }: NewsCardProps) {
   return variant === "hero"
-    ? <HeroCard item={item} bookmarked={bookmarked} read={read} isNew={isNew} selected={selected} onToggleBookmark={onToggleBookmark} onOpenStory={onOpenStory} />
-    : <CompactCard item={item} bookmarked={bookmarked} read={read} isNew={isNew} selected={selected} onToggleBookmark={onToggleBookmark} onOpenStory={onOpenStory} />;
+    ? <HeroCard item={item} bookmarked={bookmarked} read={read} isNew={isNew} hidden={hidden} selected={selected} onToggleBookmark={onToggleBookmark} onToggleHidden={onToggleHidden} onOpenStory={onOpenStory} />
+    : <CompactCard item={item} bookmarked={bookmarked} read={read} isNew={isNew} hidden={hidden} selected={selected} onToggleBookmark={onToggleBookmark} onToggleHidden={onToggleHidden} onOpenStory={onOpenStory} />;
 });
 
 export { NewsCard };

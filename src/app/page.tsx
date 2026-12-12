@@ -11,6 +11,7 @@ import { NewsCard } from "@/components/news-card";
 import { EntranceWrapper } from "@/components/entrance-wrapper";
 import { useBookmarks } from "@/hooks/use-bookmarks";
 import { useReadItems } from "@/hooks/use-read-items";
+import { useHiddenItems } from "@/hooks/use-hidden-items";
 import { useNews } from "@/hooks/use-news";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Button } from "@/components/ui/button";
@@ -100,6 +101,7 @@ function HomeContent() {
   const [showBookmarks, setShowBookmarks] = useState(() => searchParams.get("bookmarks") === "1");
   const [unreadOnly, setUnreadOnly] = useState(() => searchParams.get("unread") === "1");
   const [newOnly, setNewOnly] = useState(() => searchParams.get("new") === "1");
+  const [hiddenOnly, setHiddenOnly] = useState(() => searchParams.get("hidden") === "1");
   const [bookmarkSort, setBookmarkSort] = useState<BookmarkSortKey>(() => parseBookmarkSort(searchParams.get("bsort")));
   const [confirmClearSaved, setConfirmClearSaved] = useState(false);
   const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
@@ -114,6 +116,7 @@ function HomeContent() {
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark, clearBookmarks, importBookmarks } = useBookmarks();
   const { readIds, markAllRead, clearRead, toggleRead, continueItems, removeContinueItem, clearContinueItems } = useReadItems();
+  const { hiddenIds, toggleHidden } = useHiddenItems();
   // Server (Algolia) does the search for live feeds; bookmarks are filtered locally from snapshots.
   const { items, loading, refreshing, error, updatedAt, refetch, hasMore, loadingMore, loadMoreError, loadMore } = useNews(feed, searchQuery, !showBookmarks, source, since);
 
@@ -180,6 +183,11 @@ function HomeContent() {
   const selectNewOnly = useCallback((next: boolean) => {
     setNewOnly(next);
     syncUrl({ new: next ? "1" : null });
+  }, [syncUrl]);
+
+  const selectHiddenOnly = useCallback((next: boolean) => {
+    setHiddenOnly(next);
+    syncUrl({ hidden: next ? "1" : null });
   }, [syncUrl]);
 
   const selectBookmarkSort = useCallback((next: BookmarkSortKey) => {
@@ -305,14 +313,23 @@ function HomeContent() {
     return new Set(localPool.filter((n) => publishedMs(n.published) > visitWatermark).map((n) => n.id));
   }, [localPool, visitWatermark]);
   const filtered = useMemo(() => {
-    let result = localPool;
+    let result = hiddenOnly
+      ? localPool.filter((n) => hiddenIds.has(n.id))
+      : localPool.filter((n) => !hiddenIds.has(n.id));
     if (unreadOnly) result = result.filter((n) => !readIds.has(n.id));
     if (newOnly && !showBookmarks) result = result.filter((n) => newIds.has(n.id));
     return result;
-  }, [localPool, unreadOnly, readIds, newOnly, showBookmarks, newIds]);
+  }, [localPool, hiddenOnly, hiddenIds, unreadOnly, readIds, newOnly, showBookmarks, newIds]);
   const unreadInPool = useMemo(() => localPool.filter((n) => !readIds.has(n.id)).length, [localPool, readIds]);
+  const hiddenInPool = useMemo(() => localPool.filter((n) => hiddenIds.has(n.id)).length, [localPool, hiddenIds]);
   const caughtUp = unreadOnly && localPool.length > 0 && filtered.length === 0;
   const noNew = newOnly && !showBookmarks && localPool.length > 0 && filtered.length === 0;
+  const hiddenEmpty = hiddenOnly && hiddenInPool === 0;
+  const allHidden = !hiddenOnly && localPool.length > 0 && filtered.length === 0 && hiddenInPool === localPool.length;
+  const visibleContinueItems = useMemo(
+    () => (hiddenOnly ? [] : continueItems.filter((i) => !hiddenIds.has(i.id))),
+    [hiddenOnly, continueItems, hiddenIds]
+  );
   const allFilteredRead = filtered.length > 0 && filtered.every((n) => readIds.has(n.id));
 
   // Keyboard navigation over the visible stories (j/k move a real DOM focus to
@@ -384,6 +401,12 @@ function HomeContent() {
         case "r":
           if (selected) toggleRead(selected.id, selected);
           break;
+        case "h":
+          if (selected) {
+            toggleHidden(selected.id);
+            setSelectedId(null);
+          }
+          break;
         case "y":
           // Reuse the selected card's own share button so feedback stays in the card.
           document.querySelector<HTMLButtonElement>('[data-selected] button[aria-label^="Share"]')?.click();
@@ -407,7 +430,7 @@ function HomeContent() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [filtered, selectedId, showShortcuts, showPalette, unreadOnly, showBookmarks, router, toggleBookmark, toggleRead, selectUnreadOnly, setBookmarksMode]);
+  }, [filtered, selectedId, showShortcuts, showPalette, unreadOnly, showBookmarks, router, toggleBookmark, toggleRead, toggleHidden, selectUnreadOnly, setBookmarksMode]);
 
   const stats = useMemo(() => {
     const pool = filtered;
@@ -483,6 +506,26 @@ function HomeContent() {
       hint: newOnly ? "On" : visitWatermark !== null && newIds.size ? `${newIds.size} new` : undefined,
       disabled: showBookmarks || visitWatermark === null,
       run: () => selectNewOnly(!newOnly),
+    },
+    {
+      id: "action:hidden",
+      label: hiddenOnly ? "Show visible stories" : "Show hidden stories",
+      section: "Actions",
+      hint: hiddenOnly ? "On" : hiddenInPool ? `${hiddenInPool} hidden` : undefined,
+      disabled: !hiddenOnly && hiddenInPool === 0,
+      run: () => selectHiddenOnly(!hiddenOnly),
+    },
+    {
+      id: "action:hide-selected",
+      label: selectedId && hiddenIds.has(selectedId) ? "Unhide selected story" : "Hide selected story",
+      section: "Actions",
+      hint: "h",
+      disabled: !selectedId,
+      run: () => {
+        if (!selectedId) return;
+        toggleHidden(selectedId);
+        setSelectedId(null);
+      },
     },
     {
       id: "action:refresh",
@@ -645,6 +688,22 @@ function HomeContent() {
               {unreadOnly ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
               Unread only{localPool.length ? ` (${unreadInPool})` : ""}
             </button>
+            {(hiddenInPool > 0 || hiddenOnly) && (
+              <button
+                type="button"
+                onClick={() => selectHiddenOnly(!hiddenOnly)}
+                aria-pressed={hiddenOnly}
+                className={cn(
+                  "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
+                  hiddenOnly
+                    ? "border-orange-500 bg-orange-500 text-white"
+                    : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
+                )}
+              >
+                <EyeOff className="size-3.5" aria-hidden="true" />
+                Hidden ({hiddenInPool})
+              </button>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -780,17 +839,31 @@ function HomeContent() {
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
-              <p className="text-lg font-medium text-foreground">{noNew ? "No new stories" : caughtUp ? "All caught up" : "No stories found"}</p>
+              <p className="text-lg font-medium text-foreground">{noNew ? "No new stories" : caughtUp ? "All caught up" : hiddenEmpty ? "No hidden stories" : allHidden ? "All stories hidden" : "No stories found"}</p>
               <p className="text-sm">
                 {noNew
                   ? "Nothing here was published since your last visit."
                   : caughtUp
                     ? "Everything shown here is already read."
-                    : !searchQuery.trim() && since !== "all"
-                      ? `Nothing published in ${SINCE_LABELS[since].toLowerCase()}.`
-                      : <>Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</>}
+                    : hiddenEmpty
+                      ? "Stories you hide will show up here."
+                      : allHidden
+                        ? "Everything here is currently hidden."
+                        : !searchQuery.trim() && since !== "all"
+                          ? `Nothing published in ${SINCE_LABELS[since].toLowerCase()}.`
+                          : <>Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</>}
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-2">
+                {hiddenEmpty && (
+                  <Button variant="outline" onClick={() => selectHiddenOnly(false)}>
+                    Show visible stories
+                  </Button>
+                )}
+                {allHidden && (
+                  <Button variant="outline" onClick={() => selectHiddenOnly(true)}>
+                    View hidden stories
+                  </Button>
+                )}
                 {newOnly && !showBookmarks && (
                   <Button variant="outline" onClick={() => selectNewOnly(false)}>
                     Show all stories
@@ -826,7 +899,7 @@ function HomeContent() {
           )
         ) : (
           <>
-            {!showBookmarks && !unreadOnly && !newOnly && !searchQuery.trim() && continueItems.length > 0 && (
+            {!showBookmarks && !unreadOnly && !newOnly && !hiddenOnly && !searchQuery.trim() && visibleContinueItems.length > 0 && (
               <section aria-label="Continue reading" className="mb-8">
                 <div className="mb-3 flex items-center gap-3">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Continue reading</h2>
@@ -839,7 +912,7 @@ function HomeContent() {
                   </button>
                 </div>
                 <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
-                  {continueItems.map((item) => (
+                  {visibleContinueItems.map((item) => (
                     <div
                       key={item.id}
                       className="relative w-64 shrink-0 snap-start border bg-card p-3 transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-orange-500/70"
@@ -854,7 +927,7 @@ function HomeContent() {
                       </button>
                       <Link
                         href={`/item/${encodeURIComponent(item.id)}`}
-                        onClick={() => storeStoryQueue(continueItems)}
+                        onClick={() => storeStoryQueue(visibleContinueItems)}
                         className="block rounded-sm after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
                       >
                         <span className="mb-1 block line-clamp-2 min-h-10 pr-6 text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
@@ -876,7 +949,7 @@ function HomeContent() {
                   <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     {heroLabel}
                   </h2>
-                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} isNew={!showBookmarks && newIds.has(hero.id)} selected={hero.id === selectedId} onToggleBookmark={toggleBookmark} onOpenStory={() => storeStoryQueue(filtered)} />
+                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} isNew={!showBookmarks && newIds.has(hero.id)} hidden={hiddenIds.has(hero.id)} selected={hero.id === selectedId} onToggleBookmark={toggleBookmark} onToggleHidden={toggleHidden} onOpenStory={() => storeStoryQueue(filtered)} />
                 </div>
                 <aside className="lg:col-span-1 space-y-4">
                   <div className="rounded-none border border-dashed-grid p-4">
@@ -914,7 +987,7 @@ function HomeContent() {
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {rest.map((item) => (
-                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} isNew={!showBookmarks && newIds.has(item.id)} selected={item.id === selectedId} onToggleBookmark={toggleBookmark} onOpenStory={() => storeStoryQueue(filtered)} />
+                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} isNew={!showBookmarks && newIds.has(item.id)} hidden={hiddenIds.has(item.id)} selected={item.id === selectedId} onToggleBookmark={toggleBookmark} onToggleHidden={toggleHidden} onOpenStory={() => storeStoryQueue(filtered)} />
                 ))}
               </div>
             </EntranceWrapper>

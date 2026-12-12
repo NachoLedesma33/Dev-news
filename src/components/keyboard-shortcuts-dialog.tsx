@@ -12,6 +12,7 @@ export const KEYBOARD_SHORTCUTS: { keys: string; label: string }[] = [
   { keys: "o", label: "Open original article" },
   { keys: "b", label: "Bookmark selected story" },
   { keys: "r", label: "Toggle read selected story" },
+  { keys: "h", label: "Hide / unhide selected story" },
   { keys: "y", label: "Copy link to selected story" },
   { keys: "u", label: "Toggle unread only" },
   { keys: "s", label: "Toggle saved stories" },
