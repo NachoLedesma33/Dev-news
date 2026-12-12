@@ -1,3 +1,5 @@
+export const PAGE_SIZE = 30;
+
 export const FEED_KEYS = ["top", "new", "best", "ask", "show", "job"] as const;
 export type FeedKey = (typeof FEED_KEYS)[number];
 

@@ -49,7 +49,7 @@ function HomeContent() {
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark } = useBookmarks();
   // Server (Algolia) does the search for live feeds; bookmarks are filtered locally from snapshots.
-  const { items, loading, refreshing, error, updatedAt, refetch } = useNews(feed, searchQuery, !showBookmarks, source);
+  const { items, loading, refreshing, error, updatedAt, refetch, hasMore, loadingMore, loadMoreError, loadMore } = useNews(feed, searchQuery, !showBookmarks, source);
 
   const syncUrl = useCallback((patch: Record<string, string | null | undefined>) => {
     const params = new URLSearchParams(window.location.search);
@@ -330,6 +330,24 @@ function HomeContent() {
                 ))}
               </div>
             </EntranceWrapper>
+
+            {!showBookmarks && (hasMore || loadingMore || loadMoreError) && (
+              <div className="mt-8 flex flex-col items-center gap-2">
+                <Button
+                  variant="outline"
+                  onClick={loadMore}
+                  disabled={loadingMore || refreshing}
+                  aria-busy={loadingMore}
+                >
+                  {loadingMore ? "Loading more…" : loadMoreError ? "Retry loading more" : "Load more stories"}
+                </Button>
+                {loadMoreError && (
+                  <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                    Couldn’t load more stories ({loadMoreError}).
+                  </p>
+                )}
+              </div>
+            )}
           </>
         )}
       </main>

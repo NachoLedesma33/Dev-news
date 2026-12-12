@@ -61,9 +61,11 @@ async def list_news(
     q: str = Query(default=""),
     source: str = Query(default="hn", pattern="^(hn|lobsters|devto|github|rss)$"),
     item: str = Query(default=""),
+    page: int = Query(default=1),
 ):
     query = q.strip()
     item_param = item.strip()
+    page = page if 1 <= page <= 10 else 1
 
     # Detail view: ?item=<namespaced uid> -> { item, related } (404 when unresolvable).
     if item_param:
@@ -80,21 +82,21 @@ async def list_news(
     # GitHub unauthenticated API is rate-limited (60/h/IP) and RSS changes slowly:
     # cache non-HN sources at the router (HN has its own story cache in the service).
     ttls = {"github": 1800, "rss": 1800}
-    cache_key = f"{source}:{query.lower()}"
+    cache_key = f"{source}:{query.lower()}:p{page}"
     hit = _CACHE.get(cache_key) if source != "hn" else None
     if hit and time.monotonic() - hit[0] < ttls.get(source, 120):
         raw = hit[1]
     else:
         if source == "lobsters":
-            raw = await fetch_lobsters(query)
+            raw = await fetch_lobsters(query, page)
         elif source == "devto":
-            raw = await fetch_devto(query)
+            raw = await fetch_devto(query, page)
         elif source == "github":
-            raw = await fetch_github_releases(query)
+            raw = await fetch_github_releases(query, page)
         elif source == "rss":
-            raw = await fetch_rss(query)
+            raw = await fetch_rss(query, page)
         else:
-            raw = await search_stories(query, feed) if query else await get_top_stories(limit=30, feed=feed)
+            raw = await search_stories(query, feed, page=page) if query else await get_top_stories(feed=feed, page=page)
         if source != "hn":
             _CACHE[cache_key] = (time.monotonic(), raw)
     return [_to_item(item, source) for item in raw if item.get("id") and item.get("title")]
