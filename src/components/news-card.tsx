@@ -2,7 +2,7 @@
 
 import { memo } from "react";
 import Link from "next/link";
-import { Bookmark, Clock, MessageSquare, ArrowUp, ExternalLink } from "lucide-react";
+import { Bookmark, Clock, MessageSquare, ArrowUp, Check, ExternalLink } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn, timeAgo, formatNumber } from "@/lib/utils";
@@ -36,6 +36,7 @@ interface NewsCardProps {
   item: NewsItem;
   variant?: "compact" | "hero";
   bookmarked: boolean;
+  read?: boolean;
   onToggleBookmark: Toggle;
 }
 
@@ -88,14 +89,20 @@ function AuthorByline({ item }: { item: NewsItem }) {
   );
 }
 
-function HeroCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; onToggleBookmark: Toggle }) {
+function HeroCard({ item, bookmarked, read = false, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; read?: boolean; onToggleBookmark: Toggle }) {
   return (
-    <Card className={cn("relative h-full overflow-hidden border-0 bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-950/20 dark:to-amber-950/20 transition-[box-shadow] hover:shadow-md", cardFocusRing)}>
+    <Card className={cn("relative h-full overflow-hidden border-0 bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-950/20 dark:to-amber-950/20 transition-[box-shadow] hover:shadow-md", read && "opacity-75", cardFocusRing)}>
       <CardContent className="min-w-0 p-6 md:p-8">
         <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-100/60 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">
             {sourceLabelOf(item)}
           </span>
+          {read && (
+            <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <Check className="size-3" aria-hidden="true" />
+              Read
+            </span>
+          )}
           {item.points !== 0 && (
             <>
               <ArrowUp className="size-4 text-orange-500" aria-hidden="true" />
@@ -118,7 +125,7 @@ function HeroCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; book
           // eslint-disable-next-line @next/next/no-img-element -- remote covers from DEV.to, fixed aspect box
           <img src={item.image} alt="" loading="lazy" className="mb-4 aspect-[21/9] w-full rounded-lg object-cover" />
         )}
-        <h3 className="mb-3 text-xl font-bold leading-tight md:text-2xl text-foreground [overflow-wrap:anywhere]">
+        <h3 className={cn("mb-3 text-xl font-bold leading-tight md:text-2xl [overflow-wrap:anywhere]", read ? "text-muted-foreground" : "text-foreground")}>
           <Link
             href={`/item/${encodeURIComponent(item.id)}`}
             className="rounded-sm after:absolute after:inset-0 after:content-[''] hover:text-orange-700 dark:hover:text-orange-400"
@@ -153,9 +160,9 @@ function HeroCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; book
   );
 }
 
-function CompactCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; onToggleBookmark: Toggle }) {
+function CompactCard({ item, bookmarked, read = false, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; read?: boolean; onToggleBookmark: Toggle }) {
   return (
-    <Card className={cn("group relative h-full min-w-0 transition-[box-shadow,border-color] hover:shadow-md hover:border-orange-200 dark:hover:border-orange-800", cardFocusRing)}>
+    <Card className={cn("group relative h-full min-w-0 transition-[box-shadow,border-color] hover:shadow-md hover:border-orange-200 dark:hover:border-orange-800", read && "opacity-75 hover:opacity-100", cardFocusRing)}>
       <CardContent className="flex h-full min-w-0 flex-col p-4">
         <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           {item.points !== 0 && (
@@ -175,10 +182,19 @@ function CompactCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; b
           </span>
           <span className="text-muted-foreground/30" aria-hidden="true">|</span>
           <CommentsLink item={item} />
+          {read && (
+            <>
+              <span className="text-muted-foreground/30" aria-hidden="true">|</span>
+              <span className="inline-flex items-center gap-1 font-medium text-muted-foreground" aria-label="Read">
+                <Check className="size-3.5" aria-hidden="true" />
+                Read
+              </span>
+            </>
+          )}
         </div>
         <div className="flex grow items-start gap-3 min-w-0">
           <div className="min-w-0 grow">
-            <h3 className="mb-1.5 text-base font-semibold leading-snug group-hover:text-orange-600 transition-colors text-foreground [overflow-wrap:anywhere]">
+            <h3 className={cn("mb-1.5 text-base font-semibold leading-snug group-hover:text-orange-600 transition-colors [overflow-wrap:anywhere]", read ? "text-muted-foreground" : "text-foreground")}>
               <Link
                 href={`/item/${encodeURIComponent(item.id)}`}
                 className="rounded-sm after:absolute after:inset-0 after:content-['']"
@@ -219,10 +235,10 @@ function CompactCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; b
   );
 }
 
-const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, onToggleBookmark }: NewsCardProps) {
+const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, read = false, onToggleBookmark }: NewsCardProps) {
   return variant === "hero"
-    ? <HeroCard item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} />
-    : <CompactCard item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} />;
+    ? <HeroCard item={item} bookmarked={bookmarked} read={read} onToggleBookmark={onToggleBookmark} />
+    : <CompactCard item={item} bookmarked={bookmarked} read={read} onToggleBookmark={onToggleBookmark} />;
 });
 
 export { NewsCard };

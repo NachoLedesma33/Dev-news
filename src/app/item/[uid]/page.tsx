@@ -3,11 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUp, Bookmark, Clock, ExternalLink, MessageSquare } from "lucide-react";
+import { ArrowLeft, ArrowUp, Bookmark, Check, Clock, ExternalLink, Eye, EyeOff, MessageSquare } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { NewsCard } from "@/components/news-card";
 import { Button } from "@/components/ui/button";
 import { useBookmarks } from "@/hooks/use-bookmarks";
+import { useReadItems } from "@/hooks/use-read-items";
 import { cn, formatNumber, timeAgo } from "@/lib/utils";
 import { SOURCE_KEYS, SOURCE_LABELS, type NewsComment, type NewsItem, type SourceKey } from "@/types/news";
 
@@ -39,6 +40,7 @@ export default function ItemPage() {
   const [search, setSearch] = useState("");
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { bookmarks, toggleBookmark } = useBookmarks();
+  const { readIds, markRead, toggleRead } = useReadItems();
 
   useEffect(() => {
     if (!source) {
@@ -76,6 +78,11 @@ export default function ItemPage() {
     return () => controller.abort();
   }, [uid, source, reloadKey]);
 
+  // Opening a story marks it read; the toggle below can undo it.
+  useEffect(() => {
+    if (item) markRead(item.id);
+  }, [item, markRead]);
+
   useEffect(() => {
     document.title = item ? `${item.title} · Dev News` : "Dev News";
     return () => {
@@ -96,6 +103,7 @@ export default function ItemPage() {
 
   const backHref = source && source !== "hn" ? `/?source=${source}` : "/";
   const bookmarked = item ? bookmarks.has(item.id) : false;
+  const read = item ? readIds.has(item.id) : false;
 
   return (
     <div>
@@ -154,6 +162,12 @@ export default function ItemPage() {
                 <span className="inline-flex items-center rounded-full border border-orange-200 bg-orange-100/60 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">
                   {SOURCE_LABELS[item.source ?? source ?? "hn"]}
                 </span>
+                {read && (
+                  <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    <Check className="size-3" aria-hidden="true" />
+                    Read
+                  </span>
+                )}
                 {item.points !== 0 && (
                   <span className="inline-flex items-center gap-1 font-medium text-orange-600 tabular-nums">
                     <ArrowUp className="size-4" aria-hidden="true" />
@@ -244,6 +258,15 @@ export default function ItemPage() {
                   <Bookmark className={cn("size-4", bookmarked && "fill-current")} aria-hidden="true" />
                   {bookmarked ? "Saved" : "Save"}
                 </Button>
+                <Button
+                  variant="outline"
+                  className="h-11 gap-2 sm:h-10"
+                  onClick={() => toggleRead(item.id)}
+                  aria-pressed={read}
+                >
+                  {read ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+                  {read ? "Mark unread" : "Mark read"}
+                </Button>
               </div>
             </article>
 
@@ -294,6 +317,7 @@ export default function ItemPage() {
                       key={rel.id}
                       item={rel}
                       bookmarked={bookmarks.has(rel.id)}
+                      read={readIds.has(rel.id)}
                       onToggleBookmark={toggleBookmark}
                     />
                   ))}

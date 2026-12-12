@@ -2,11 +2,12 @@
 
 import { Suspense, useState, useMemo, useCallback, useEffect } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { RefreshCw } from "lucide-react";
+import { CheckCheck, Eye, EyeOff, RefreshCw } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { NewsCard } from "@/components/news-card";
 import { EntranceWrapper } from "@/components/entrance-wrapper";
 import { useBookmarks } from "@/hooks/use-bookmarks";
+import { useReadItems } from "@/hooks/use-read-items";
 import { useNews } from "@/hooks/use-news";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Button } from "@/components/ui/button";
@@ -51,9 +52,11 @@ function HomeContent() {
   const [source, setSource] = useState<SourceKey>(() => parseSource(searchParams.get("source")));
   const [since, setSince] = useState<SinceKey>(() => parseSince(searchParams.get("since")));
   const [showBookmarks, setShowBookmarks] = useState(() => searchParams.get("bookmarks") === "1");
+  const [unreadOnly, setUnreadOnly] = useState(() => searchParams.get("unread") === "1");
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark } = useBookmarks();
+  const { readIds, markAllRead, clearRead } = useReadItems();
   // Server (Algolia) does the search for live feeds; bookmarks are filtered locally from snapshots.
   const { items, loading, refreshing, error, updatedAt, refetch, hasMore, loadingMore, loadMoreError, loadMore } = useNews(feed, searchQuery, !showBookmarks, source, since);
 
@@ -100,6 +103,11 @@ function HomeContent() {
     syncUrl({ since: next === "all" ? null : next });
   }, [syncUrl]);
 
+  const selectUnreadOnly = useCallback((next: boolean) => {
+    setUnreadOnly(next);
+    syncUrl({ unread: next ? "1" : null });
+  }, [syncUrl]);
+
   // Auto-refresh live feed every 5 min while the tab is visible.
   useEffect(() => {
     const id = setInterval(() => {
@@ -108,11 +116,11 @@ function HomeContent() {
     return () => clearInterval(id);
   }, [refetch]);
 
-  const filtered = useMemo(() => {
-    // Bookmarks come from stored snapshots (survive feed rotation), not the current feed.
+  // Pool before the client-only unread filter: bookmarks need local search/date
+  // filtering, live feeds are already filtered server-side.
+  const localPool = useMemo(() => {
     let result = showBookmarks ? bookmarkItems : items;
 
-    // Live feeds are already filtered server-side; bookmark snapshots need local filtering.
     if (showBookmarks) {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -135,6 +143,14 @@ function HomeContent() {
 
     return result;
   }, [showBookmarks, searchQuery, since, bookmarkItems, items]);
+
+  const filtered = useMemo(
+    () => (unreadOnly ? localPool.filter((n) => !readIds.has(n.id)) : localPool),
+    [localPool, unreadOnly, readIds]
+  );
+  const unreadInPool = useMemo(() => localPool.filter((n) => !readIds.has(n.id)).length, [localPool, readIds]);
+  const caughtUp = unreadOnly && localPool.length > 0 && filtered.length === 0;
+  const allFilteredRead = filtered.length > 0 && filtered.every((n) => readIds.has(n.id));
 
   const stats = useMemo(() => {
     const pool = filtered;
@@ -254,6 +270,32 @@ function HomeContent() {
               </button>
             );
           })}
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => selectUnreadOnly(!unreadOnly)}
+              aria-pressed={unreadOnly}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
+                unreadOnly
+                  ? "border-orange-500 bg-orange-500 text-white"
+                  : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
+              )}
+            >
+              {unreadOnly ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+              Unread only{localPool.length ? ` (${unreadInPool})` : ""}
+            </button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5 rounded-full"
+              onClick={() => markAllRead(filtered.map((n) => n.id))}
+              disabled={!filtered.length || allFilteredRead}
+            >
+              <CheckCheck className="size-4" aria-hidden="true" />
+              Mark shown read
+            </Button>
+          </div>
         </div>
 
         <div className="mb-6 flex flex-wrap items-center gap-1.5" role="group" aria-label="News feed">
@@ -308,13 +350,25 @@ function HomeContent() {
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
-              <p className="text-lg font-medium text-foreground">No stories found</p>
+              <p className="text-lg font-medium text-foreground">{caughtUp ? "All caught up" : "No stories found"}</p>
               <p className="text-sm">
-                {!searchQuery.trim() && since !== "all"
-                  ? `Nothing published in ${SINCE_LABELS[since].toLowerCase()}.`
-                  : <>Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</>}
+                {caughtUp
+                  ? "Everything shown here is already read."
+                  : !searchQuery.trim() && since !== "all"
+                    ? `Nothing published in ${SINCE_LABELS[since].toLowerCase()}.`
+                    : <>Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</>}
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-2">
+                {unreadOnly && (
+                  <Button variant="outline" onClick={() => selectUnreadOnly(false)}>
+                    Show read stories
+                  </Button>
+                )}
+                {caughtUp && (
+                  <Button variant="outline" onClick={clearRead}>
+                    Reset read history
+                  </Button>
+                )}
                 {since !== "all" && (
                   <Button variant="outline" onClick={() => selectSince("all")}>
                     Clear date filter
@@ -341,7 +395,7 @@ function HomeContent() {
                   <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     {heroLabel}
                   </h2>
-                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} onToggleBookmark={toggleBookmark} />
+                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} onToggleBookmark={toggleBookmark} />
                 </div>
                 <aside className="lg:col-span-1 space-y-4">
                   <div className="rounded-none border border-dashed-grid p-4">
@@ -379,7 +433,7 @@ function HomeContent() {
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {rest.map((item) => (
-                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} onToggleBookmark={toggleBookmark} />
+                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} onToggleBookmark={toggleBookmark} />
                 ))}
               </div>
             </EntranceWrapper>
