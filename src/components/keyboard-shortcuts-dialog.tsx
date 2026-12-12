@@ -7,6 +7,7 @@ export const KEYBOARD_SHORTCUTS: { keys: string; label: string }[] = [
   { keys: "j / ↓", label: "Next story" },
   { keys: "k / ↑", label: "Previous story" },
   { keys: "Enter", label: "Open selected story" },
+  { keys: "← / →", label: "Previous / next story while reading" },
   { keys: "o", label: "Open original article" },
   { keys: "b", label: "Bookmark selected story" },
   { keys: "r", label: "Toggle read selected story" },

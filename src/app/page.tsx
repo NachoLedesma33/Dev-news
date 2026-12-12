@@ -15,6 +15,7 @@ import { useNews } from "@/hooks/use-news";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Button } from "@/components/ui/button";
 import { cn, formatNumber, timeAgo } from "@/lib/utils";
+import { storeStoryQueue } from "@/lib/story-nav";
 import { FEED_KEYS, SINCE_KEYS, SINCE_LABELS, SINCE_SECONDS, SOURCE_KEYS, SOURCE_LABELS, type FeedKey, type SinceKey, type SourceKey } from "@/types/news";
 
 const FEEDS: { key: FeedKey; label: string; hero: string }[] = [
@@ -779,6 +780,7 @@ function HomeContent() {
                       </button>
                       <Link
                         href={`/item/${encodeURIComponent(item.id)}`}
+                        onClick={() => storeStoryQueue(continueItems)}
                         className="block rounded-sm after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
                       >
                         <span className="mb-1 block line-clamp-2 min-h-10 pr-6 text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
@@ -800,7 +802,7 @@ function HomeContent() {
                   <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     {heroLabel}
                   </h2>
-                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} selected={hero.id === selectedId} onToggleBookmark={toggleBookmark} />
+                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} selected={hero.id === selectedId} onToggleBookmark={toggleBookmark} onOpenStory={() => storeStoryQueue(filtered)} />
                 </div>
                 <aside className="lg:col-span-1 space-y-4">
                   <div className="rounded-none border border-dashed-grid p-4">
@@ -838,7 +840,7 @@ function HomeContent() {
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {rest.map((item) => (
-                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} selected={item.id === selectedId} onToggleBookmark={toggleBookmark} />
+                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} selected={item.id === selectedId} onToggleBookmark={toggleBookmark} onOpenStory={() => storeStoryQueue(filtered)} />
                 ))}
               </div>
             </EntranceWrapper>

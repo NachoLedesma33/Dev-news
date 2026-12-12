@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUp, Bookmark, Check, Clock, ExternalLink, Eye, EyeOff, MessageSquare, Share2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUp, Bookmark, Check, Clock, ExternalLink, Eye, EyeOff, MessageSquare, Share2 } from "lucide-react";
 import { shareStory } from "@/lib/share";
+import { loadStoryQueue, storeStoryQueue } from "@/lib/story-nav";
 import { Navbar } from "@/components/navbar";
 import { NewsCard } from "@/components/news-card";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,8 @@ export default function ItemPage() {
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [search, setSearch] = useState("");
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // List the story was opened from (home / shelf / related), for prev-next nav.
+  const [storyQueue] = useState(loadStoryQueue);
   const { bookmarks, toggleBookmark } = useBookmarks();
   const { readIds, markRead, toggleRead } = useReadItems();
 
@@ -103,6 +106,31 @@ export default function ItemPage() {
       router.push(`/?q=${encodeURIComponent(q)}`);
     }, 800);
   }
+
+  const queueIndex = storyQueue.findIndex((s) => s.id === uid);
+  const prevStory = queueIndex > 0 ? storyQueue[queueIndex - 1] : null;
+  const nextStory = queueIndex >= 0 && queueIndex < storyQueue.length - 1 ? storyQueue[queueIndex + 1] : null;
+  const prevId = prevStory?.id ?? null;
+  const nextId = nextStory?.id ?? null;
+  const hasStoryNav = queueIndex >= 0 && storyQueue.length > 1;
+
+  // Arrow keys move between stories of the originating list (pauses while typing).
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (e.key === "ArrowLeft" && prevId) {
+        e.preventDefault();
+        router.push(`/item/${encodeURIComponent(prevId)}`);
+      } else if (e.key === "ArrowRight" && nextId) {
+        e.preventDefault();
+        router.push(`/item/${encodeURIComponent(nextId)}`);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [prevId, nextId, router]);
 
   const backHref = source && source !== "hn" ? `/?source=${source}` : "/";
   const bookmarked = item ? bookmarks.has(item.id) : false;
@@ -288,6 +316,51 @@ export default function ItemPage() {
               </div>
             </article>
 
+            {hasStoryNav && (
+              <nav aria-label="Story navigation" className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {prevStory ? (
+                  <Link
+                    href={`/item/${encodeURIComponent(prevStory.id)}`}
+                    className="group min-w-0 border p-3 transition-colors hover:border-orange-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                  >
+                    <span className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-muted-foreground group-hover:text-orange-600">
+                      <ArrowLeft className="size-3.5" aria-hidden="true" />
+                      Previous story
+                    </span>
+                    <span className="mt-1 block line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">{prevStory.title}</span>
+                  </Link>
+                ) : (
+                  <span aria-disabled="true" className="min-w-0 border border-dashed p-3 text-muted-foreground/60">
+                    <span className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider">
+                      <ArrowLeft className="size-3.5" aria-hidden="true" />
+                      Previous story
+                    </span>
+                    <span className="mt-1 block text-sm">No previous story</span>
+                  </span>
+                )}
+                {nextStory ? (
+                  <Link
+                    href={`/item/${encodeURIComponent(nextStory.id)}`}
+                    className="group min-w-0 border p-3 text-right transition-colors hover:border-orange-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                  >
+                    <span className="flex items-center justify-end gap-1.5 text-xs font-medium uppercase tracking-wider text-muted-foreground group-hover:text-orange-600">
+                      Next story
+                      <ArrowRight className="size-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="mt-1 block line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">{nextStory.title}</span>
+                  </Link>
+                ) : (
+                  <span aria-disabled="true" className="min-w-0 border border-dashed p-3 text-right text-muted-foreground/60">
+                    <span className="flex items-center justify-end gap-1.5 text-xs font-medium uppercase tracking-wider">
+                      Next story
+                      <ArrowRight className="size-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="mt-1 block text-sm">No next story</span>
+                  </span>
+                )}
+              </nav>
+            )}
+
             {comments.length > 0 && (
               <section className="mt-10" aria-label="Discussion comments">
                 <h2 className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -337,6 +410,7 @@ export default function ItemPage() {
                       bookmarked={bookmarks.has(rel.id)}
                       read={readIds.has(rel.id)}
                       onToggleBookmark={toggleBookmark}
+                      onOpenStory={() => storeStoryQueue([item, ...related])}
                     />
                   ))}
                 </div>

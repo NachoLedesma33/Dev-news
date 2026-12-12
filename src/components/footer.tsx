@@ -10,7 +10,8 @@ export function Footer() {
           Developer news from Hacker News, Lobsters, DEV.to, GitHub Releases and RSS blogs — read articles and
           discussions in-app, filter by date, track what you have read, continue where you left off, share and export saved
           stories, navigate with the
-          keyboard (press ? for shortcuts, ⌘K for commands), and load more as you go.
+          keyboard (press ? for shortcuts, ⌘K for commands), jump between stories while reading with ← →, and load
+          more as you go.
         </p>
         <p className="mt-3 text-xs">
           Sources:{" "}

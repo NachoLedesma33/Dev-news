@@ -40,6 +40,8 @@ interface NewsCardProps {
   read?: boolean;
   selected?: boolean;
   onToggleBookmark: Toggle;
+  /** Fired when the title link is activated, before navigating to the story. */
+  onOpenStory?: () => void;
 }
 
 const cardFocusRing = "focus-within:ring-2 focus-within:ring-orange-500/70 focus-within:ring-offset-1";
@@ -123,7 +125,7 @@ function AuthorByline({ item }: { item: NewsItem }) {
   );
 }
 
-function HeroCard({ item, bookmarked, read = false, selected = false, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; read?: boolean; selected?: boolean; onToggleBookmark: Toggle }) {
+function HeroCard({ item, bookmarked, read = false, selected = false, onToggleBookmark, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; selected?: boolean; onToggleBookmark: Toggle; onOpenStory?: () => void }) {
   return (
     <Card data-selected={selected || undefined} className={cn("relative h-full overflow-hidden border-0 bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-950/20 dark:to-amber-950/20 transition-[box-shadow] hover:shadow-md", read && "opacity-75", selected && "ring-2 ring-orange-500 ring-offset-1", cardFocusRing)}>
       <CardContent className="min-w-0 p-6 md:p-8">
@@ -162,6 +164,7 @@ function HeroCard({ item, bookmarked, read = false, selected = false, onToggleBo
         <h3 className={cn("mb-3 text-xl font-bold leading-tight md:text-2xl [overflow-wrap:anywhere]", read ? "text-muted-foreground" : "text-foreground")}>
           <Link
             href={`/item/${encodeURIComponent(item.id)}`}
+            onClick={onOpenStory}
             className="rounded-sm after:absolute after:inset-0 after:content-[''] hover:text-orange-700 dark:hover:text-orange-400"
           >
             {item.title}
@@ -195,7 +198,7 @@ function HeroCard({ item, bookmarked, read = false, selected = false, onToggleBo
   );
 }
 
-function CompactCard({ item, bookmarked, read = false, selected = false, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; read?: boolean; selected?: boolean; onToggleBookmark: Toggle }) {
+function CompactCard({ item, bookmarked, read = false, selected = false, onToggleBookmark, onOpenStory }: { item: NewsItem; bookmarked: boolean; read?: boolean; selected?: boolean; onToggleBookmark: Toggle; onOpenStory?: () => void }) {
   return (
     <Card data-selected={selected || undefined} className={cn("group relative h-full min-w-0 transition-[box-shadow,border-color] hover:shadow-md hover:border-orange-200 dark:hover:border-orange-800", read && "opacity-75 hover:opacity-100", selected && "ring-2 ring-orange-500 ring-offset-1", cardFocusRing)}>
       <CardContent className="flex h-full min-w-0 flex-col p-4">
@@ -232,6 +235,7 @@ function CompactCard({ item, bookmarked, read = false, selected = false, onToggl
             <h3 className={cn("mb-1.5 text-base font-semibold leading-snug group-hover:text-orange-600 transition-colors [overflow-wrap:anywhere]", read ? "text-muted-foreground" : "text-foreground")}>
               <Link
                 href={`/item/${encodeURIComponent(item.id)}`}
+                onClick={onOpenStory}
                 className="rounded-sm after:absolute after:inset-0 after:content-['']"
               >
                 {item.title}
@@ -271,10 +275,10 @@ function CompactCard({ item, bookmarked, read = false, selected = false, onToggl
   );
 }
 
-const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, read = false, selected = false, onToggleBookmark }: NewsCardProps) {
+const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, read = false, selected = false, onToggleBookmark, onOpenStory }: NewsCardProps) {
   return variant === "hero"
-    ? <HeroCard item={item} bookmarked={bookmarked} read={read} selected={selected} onToggleBookmark={onToggleBookmark} />
-    : <CompactCard item={item} bookmarked={bookmarked} read={read} selected={selected} onToggleBookmark={onToggleBookmark} />;
+    ? <HeroCard item={item} bookmarked={bookmarked} read={read} selected={selected} onToggleBookmark={onToggleBookmark} onOpenStory={onOpenStory} />
+    : <CompactCard item={item} bookmarked={bookmarked} read={read} selected={selected} onToggleBookmark={onToggleBookmark} onOpenStory={onOpenStory} />;
 });
 
 export { NewsCard };
