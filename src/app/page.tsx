@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useState, useMemo, useCallback, useEffect } from "react";
+import { Suspense, useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { CheckCheck, Eye, EyeOff, RefreshCw } from "lucide-react";
+import { CheckCheck, Download, Eye, EyeOff, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { NewsCard } from "@/components/news-card";
 import { EntranceWrapper } from "@/components/entrance-wrapper";
@@ -44,6 +44,24 @@ function parseSince(raw: string | null): SinceKey {
   return SINCE_KEYS.includes(raw as SinceKey) ? (raw as SinceKey) : "all";
 }
 
+const BOOKMARK_SORTS = [
+  { key: "saved", label: "Recently saved" },
+  { key: "newest", label: "Newest published" },
+  { key: "oldest", label: "Oldest published" },
+  { key: "title", label: "Title A-Z" },
+  { key: "discussed", label: "Most discussed" },
+] as const;
+type BookmarkSortKey = (typeof BOOKMARK_SORTS)[number]["key"];
+
+function parseBookmarkSort(raw: string | null): BookmarkSortKey {
+  return BOOKMARK_SORTS.some((s) => s.key === raw) ? (raw as BookmarkSortKey) : "saved";
+}
+
+function publishedMs(published: string): number {
+  const ms = Date.parse(published.replace(" UTC", "Z"));
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 function HomeContent() {
   const router = useRouter();
   const pathname = usePathname();
@@ -53,9 +71,13 @@ function HomeContent() {
   const [since, setSince] = useState<SinceKey>(() => parseSince(searchParams.get("since")));
   const [showBookmarks, setShowBookmarks] = useState(() => searchParams.get("bookmarks") === "1");
   const [unreadOnly, setUnreadOnly] = useState(() => searchParams.get("unread") === "1");
+  const [bookmarkSort, setBookmarkSort] = useState<BookmarkSortKey>(() => parseBookmarkSort(searchParams.get("bsort")));
+  const [confirmClearSaved, setConfirmClearSaved] = useState(false);
+  const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const searchQuery = useDebounce(searchInput, 300);
-  const { bookmarks, bookmarkItems, toggleBookmark } = useBookmarks();
+  const { bookmarks, bookmarkItems, toggleBookmark, clearBookmarks, importBookmarks } = useBookmarks();
   const { readIds, markAllRead, clearRead } = useReadItems();
   // Server (Algolia) does the search for live feeds; bookmarks are filtered locally from snapshots.
   const { items, loading, refreshing, error, updatedAt, refetch, hasMore, loadingMore, loadMoreError, loadMore } = useNews(feed, searchQuery, !showBookmarks, source, since);
@@ -80,21 +102,21 @@ function HomeContent() {
 
   const setBookmarksMode = useCallback((value: boolean) => {
     setShowBookmarks(value);
-    syncUrl({ bookmarks: value ? "1" : null });
+    syncUrl({ bookmarks: value ? "1" : null, bsort: value ? undefined : null });
   }, [syncUrl]);
 
   const onToggleBookmarks = useCallback(() => setBookmarksMode(!showBookmarks), [setBookmarksMode, showBookmarks]);
 
   const selectSource = useCallback((next: SourceKey) => {
     setSource(next);
-    syncUrl({ source: next === "hn" ? null : next, bookmarks: showBookmarks ? null : undefined });
+    syncUrl({ source: next === "hn" ? null : next, bookmarks: showBookmarks ? null : undefined, bsort: showBookmarks ? null : undefined });
     if (showBookmarks) setShowBookmarks(false);
   }, [syncUrl, showBookmarks]);
 
   const selectFeed = useCallback((next: FeedKey) => {
     setFeed(next);
     // Single batched URL patch: consecutive syncUrl calls would each read the pre-navigation location.
-    syncUrl({ feed: next === "top" ? null : next, bookmarks: showBookmarks ? null : undefined });
+    syncUrl({ feed: next === "top" ? null : next, bookmarks: showBookmarks ? null : undefined, bsort: showBookmarks ? null : undefined });
     if (showBookmarks) setShowBookmarks(false);
   }, [syncUrl, showBookmarks]);
 
@@ -107,6 +129,58 @@ function HomeContent() {
     setUnreadOnly(next);
     syncUrl({ unread: next ? "1" : null });
   }, [syncUrl]);
+
+  const selectBookmarkSort = useCallback((next: BookmarkSortKey) => {
+    setBookmarkSort(next);
+    syncUrl({ bsort: next === "saved" ? null : next });
+  }, [syncUrl]);
+
+  // Leaving bookmarks mode disarms the two-step clear.
+  useEffect(() => {
+    if (!showBookmarks) setConfirmClearSaved(false);
+  }, [showBookmarks]);
+
+  useEffect(() => {
+    if (!libraryMessage) return;
+    const id = setTimeout(() => setLibraryMessage(null), 5000);
+    return () => clearTimeout(id);
+  }, [libraryMessage]);
+
+  const exportSaved = useCallback(() => {
+    const blob = new Blob([`${JSON.stringify(bookmarkItems, null, 2)}\n`], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "devnews-bookmarks.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setLibraryMessage(`Exported ${bookmarkItems.length} saved ${bookmarkItems.length === 1 ? "story" : "stories"}`);
+  }, [bookmarkItems]);
+
+  const onImportFile = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const added = importBookmarks(JSON.parse(await file.text()) as unknown);
+      setLibraryMessage(added ? `Imported ${added} saved ${added === 1 ? "story" : "stories"}` : "No new stories imported");
+    } catch {
+      setLibraryMessage("Import failed: not a valid bookmark file");
+    }
+  }, [importBookmarks]);
+
+  const onClearSaved = useCallback(() => {
+    if (!confirmClearSaved) {
+      setConfirmClearSaved(true);
+      setLibraryMessage("Click again to clear all saved stories");
+      return;
+    }
+    clearBookmarks();
+    setConfirmClearSaved(false);
+    setLibraryMessage("Saved stories cleared");
+  }, [confirmClearSaved, clearBookmarks]);
 
   // Auto-refresh live feed every 5 min while the tab is visible.
   useEffect(() => {
@@ -139,10 +213,24 @@ function HomeContent() {
           return !Number.isNaN(ms) && ms >= cutoff;
         });
       }
+      if (bookmarkSort !== "saved") {
+        result = [...result].sort((a, b) => {
+          switch (bookmarkSort) {
+            case "newest":
+              return publishedMs(b.published) - publishedMs(a.published);
+            case "oldest":
+              return publishedMs(a.published) - publishedMs(b.published);
+            case "title":
+              return a.title.localeCompare(b.title);
+            case "discussed":
+              return b.comments - a.comments || publishedMs(b.published) - publishedMs(a.published);
+          }
+        });
+      }
     }
 
     return result;
-  }, [showBookmarks, searchQuery, since, bookmarkItems, items]);
+  }, [showBookmarks, searchQuery, since, bookmarkSort, bookmarkItems, items]);
 
   const filtered = useMemo(
     () => (unreadOnly ? localPool.filter((n) => !readIds.has(n.id)) : localPool),
@@ -297,6 +385,64 @@ function HomeContent() {
             </Button>
           </div>
         </div>
+
+        {showBookmarks && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Saved stories tools">
+            <span className="mr-1 text-xs font-medium text-muted-foreground">Saved</span>
+            {BOOKMARK_SORTS.map((s) => {
+              const active = bookmarkSort === s.key;
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  onClick={() => selectBookmarkSort(s.key)}
+                  aria-pressed={active}
+                  className={cn(
+                    "h-9 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
+                    active
+                      ? "border-orange-500 bg-orange-500 text-white"
+                      : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
+                  )}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              <Button variant="outline" size="sm" className="h-9 gap-1.5 rounded-full" onClick={exportSaved} disabled={!bookmarkItems.length}>
+                <Download className="size-4" aria-hidden="true" />
+                Export saved
+              </Button>
+              <Button variant="outline" size="sm" className="h-9 gap-1.5 rounded-full" onClick={() => importInputRef.current?.click()}>
+                <Upload className="size-4" aria-hidden="true" />
+                Import saved
+              </Button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                aria-label="Import saved stories file"
+                onChange={onImportFile}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                className={cn("h-9 gap-1.5 rounded-full", confirmClearSaved && "border-red-300 text-red-600 hover:text-red-700 dark:border-red-800")}
+                onClick={onClearSaved}
+                disabled={!bookmarkItems.length}
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+                {confirmClearSaved ? "Confirm clear saved" : "Clear saved"}
+              </Button>
+            </div>
+            {libraryMessage && (
+              <p role="status" className="w-full text-xs text-muted-foreground">
+                {libraryMessage}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="mb-6 flex flex-wrap items-center gap-1.5" role="group" aria-label="News feed">
           {source === "hn" && FEEDS.map((f) => {
