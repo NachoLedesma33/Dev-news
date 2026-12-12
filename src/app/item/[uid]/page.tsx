@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, ArrowUp, Bookmark, Check, Clock, ExternalLink, Eye, EyeOff, MessageSquare, Share2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUp, Bookmark, Check, Clock, ExternalLink, Eye, EyeOff, MessageSquare, Share2, Type } from "lucide-react";
 import { shareStory } from "@/lib/share";
 import { loadStoryQueue, storeStoryQueue } from "@/lib/story-nav";
 import { Navbar } from "@/components/navbar";
@@ -23,6 +23,32 @@ interface DetailResponse {
 function parseSource(uid: string): SourceKey | null {
   const prefix = uid.split(":")[0];
   return SOURCE_KEYS.includes(prefix as SourceKey) ? (prefix as SourceKey) : null;
+}
+
+// Reading preferences (client-only): text size level 0..3 and optional serif body text.
+const READER_PREFS_KEY = "devnews-reader-prefs-v1";
+const BODY_SIZE_CLASSES = ["text-sm leading-relaxed", "text-base leading-relaxed", "text-lg leading-relaxed", "text-xl leading-loose"];
+const COMMENT_SIZE_CLASSES = ["text-xs leading-relaxed", "text-sm leading-relaxed", "text-base leading-relaxed", "text-lg leading-relaxed"];
+
+interface ReaderPrefs {
+  size: number;
+  serif: boolean;
+}
+
+function loadReaderPrefs(): ReaderPrefs {
+  const fallback: ReaderPrefs = { size: 1, serif: false };
+  if (typeof window === "undefined") return fallback;
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(READER_PREFS_KEY) || "null");
+    if (typeof parsed !== "object" || parsed === null) return fallback;
+    const { size, serif } = parsed as Partial<ReaderPrefs>;
+    return {
+      size: typeof size === "number" && Number.isFinite(size) ? Math.min(3, Math.max(0, Math.trunc(size))) : fallback.size,
+      serif: serif === true,
+    };
+  } catch {
+    return fallback;
+  }
 }
 
 export default function ItemPage() {
@@ -45,6 +71,7 @@ export default function ItemPage() {
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // List the story was opened from (home / shelf / related), for prev-next nav.
   const [storyQueue] = useState(loadStoryQueue);
+  const [readerPrefs, setReaderPrefs] = useState<ReaderPrefs>(loadReaderPrefs);
   const { bookmarks, toggleBookmark } = useBookmarks();
   const { readIds, markRead, toggleRead } = useReadItems();
 
@@ -90,6 +117,14 @@ export default function ItemPage() {
   }, [item, markRead]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(READER_PREFS_KEY, JSON.stringify(readerPrefs));
+    } catch {
+      // Storage unavailable — prefs just won't persist.
+    }
+  }, [readerPrefs]);
+
+  useEffect(() => {
     document.title = item ? `${item.title} · Dev News` : "Dev News";
     return () => {
       document.title = "Dev-News";
@@ -126,6 +161,12 @@ export default function ItemPage() {
       } else if (e.key === "ArrowRight" && nextId) {
         e.preventDefault();
         router.push(`/item/${encodeURIComponent(nextId)}`);
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        setReaderPrefs((p) => ({ ...p, size: Math.min(3, p.size + 1) }));
+      } else if (e.key === "-" || e.key === "_") {
+        e.preventDefault();
+        setReaderPrefs((p) => ({ ...p, size: Math.max(0, p.size - 1) }));
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -252,7 +293,7 @@ export default function ItemPage() {
               )}
 
               {item.text && (
-                <p className="mt-5 whitespace-pre-line text-base leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">
+                <p className={cn("mt-5 whitespace-pre-line text-foreground/90 [overflow-wrap:anywhere]", BODY_SIZE_CLASSES[readerPrefs.size], readerPrefs.serif && "font-serif")}>
                   {item.text}
                 </p>
               )}
@@ -312,6 +353,33 @@ export default function ItemPage() {
                 >
                   {copied ? <Check className="size-4" aria-hidden="true" /> : <Share2 className="size-4" aria-hidden="true" />}
                   {copied ? "Copied" : "Share"}
+                </Button>
+                <Button
+                  variant="outline"
+                  className="h-11 px-3 sm:h-10"
+                  aria-label="Decrease text size"
+                  disabled={readerPrefs.size === 0}
+                  onClick={() => setReaderPrefs((p) => ({ ...p, size: Math.max(0, p.size - 1) }))}
+                >
+                  <span aria-hidden="true" className="text-sm font-semibold">A−</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  className="h-11 px-3 sm:h-10"
+                  aria-label="Increase text size"
+                  disabled={readerPrefs.size === 3}
+                  onClick={() => setReaderPrefs((p) => ({ ...p, size: Math.min(3, p.size + 1) }))}
+                >
+                  <span aria-hidden="true" className="text-sm font-semibold">A+</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  className={cn("h-11 gap-2 sm:h-10", readerPrefs.serif && "text-orange-500")}
+                  aria-pressed={readerPrefs.serif}
+                  onClick={() => setReaderPrefs((p) => ({ ...p, serif: !p.serif }))}
+                >
+                  <Type className="size-4" aria-hidden="true" />
+                  Serif
                 </Button>
               </div>
             </article>
@@ -388,7 +456,7 @@ export default function ItemPage() {
                         )}
                         <span className="text-muted-foreground"> · {timeAgo(c.published)}</span>
                       </div>
-                      <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">
+                      <p className={cn("mt-1 whitespace-pre-line text-foreground/90 [overflow-wrap:anywhere]", COMMENT_SIZE_CLASSES[readerPrefs.size], readerPrefs.serif && "font-serif")}>
                         {c.text}
                       </p>
                     </li>
