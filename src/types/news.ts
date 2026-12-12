@@ -14,6 +14,23 @@ export const SOURCE_LABELS: Record<SourceKey, string> = {
   rss: "RSS",
 };
 
+export const SINCE_KEYS = ["all", "24h", "7d", "30d"] as const;
+export type SinceKey = (typeof SINCE_KEYS)[number];
+
+export const SINCE_SECONDS: Record<SinceKey, number> = {
+  all: 0,
+  "24h": 86_400,
+  "7d": 604_800,
+  "30d": 2_592_000,
+};
+
+export const SINCE_LABELS: Record<SinceKey, string> = {
+  all: "All time",
+  "24h": "Last 24 hours",
+  "7d": "Last 7 days",
+  "30d": "Last 30 days",
+};
+
 export interface NewsItem {
   /** Namespaced id: `hn:50864336`, `lobsters:dghvwf`, `devto:5198098`, `github:vercel/next.js@v16.0.0`, `rss:<host>:<hash>`. */
   id: string;

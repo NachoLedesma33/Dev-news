@@ -11,7 +11,7 @@ import { useNews } from "@/hooks/use-news";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Button } from "@/components/ui/button";
 import { cn, formatNumber, timeAgo } from "@/lib/utils";
-import { FEED_KEYS, SOURCE_KEYS, SOURCE_LABELS, type FeedKey, type SourceKey } from "@/types/news";
+import { FEED_KEYS, SINCE_KEYS, SINCE_LABELS, SINCE_SECONDS, SOURCE_KEYS, SOURCE_LABELS, type FeedKey, type SinceKey, type SourceKey } from "@/types/news";
 
 const FEEDS: { key: FeedKey; label: string; hero: string }[] = [
   { key: "top", label: "Top", hero: "Top story" },
@@ -38,18 +38,23 @@ function parseSource(raw: string | null): SourceKey {
   return SOURCE_KEYS.includes(raw as SourceKey) ? (raw as SourceKey) : "hn";
 }
 
+function parseSince(raw: string | null): SinceKey {
+  return SINCE_KEYS.includes(raw as SinceKey) ? (raw as SinceKey) : "all";
+}
+
 function HomeContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [feed, setFeed] = useState<FeedKey>(() => parseFeed(searchParams.get("feed")));
   const [source, setSource] = useState<SourceKey>(() => parseSource(searchParams.get("source")));
+  const [since, setSince] = useState<SinceKey>(() => parseSince(searchParams.get("since")));
   const [showBookmarks, setShowBookmarks] = useState(() => searchParams.get("bookmarks") === "1");
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark } = useBookmarks();
   // Server (Algolia) does the search for live feeds; bookmarks are filtered locally from snapshots.
-  const { items, loading, refreshing, error, updatedAt, refetch, hasMore, loadingMore, loadMoreError, loadMore } = useNews(feed, searchQuery, !showBookmarks, source);
+  const { items, loading, refreshing, error, updatedAt, refetch, hasMore, loadingMore, loadMoreError, loadMore } = useNews(feed, searchQuery, !showBookmarks, source, since);
 
   const syncUrl = useCallback((patch: Record<string, string | null | undefined>) => {
     const params = new URLSearchParams(window.location.search);
@@ -89,6 +94,11 @@ function HomeContent() {
     if (showBookmarks) setShowBookmarks(false);
   }, [syncUrl, showBookmarks]);
 
+  const selectSince = useCallback((next: SinceKey) => {
+    setSince(next);
+    syncUrl({ since: next === "all" ? null : next });
+  }, [syncUrl]);
+
   // Auto-refresh live feed every 5 min while the tab is visible.
   useEffect(() => {
     const id = setInterval(() => {
@@ -101,23 +111,32 @@ function HomeContent() {
     // Bookmarks come from stored snapshots (survive feed rotation), not the current feed.
     let result = showBookmarks ? bookmarkItems : items;
 
-    // Live feeds are already filtered server-side by Algolia; only snapshots need local filtering.
-    if (showBookmarks && searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(
-        (n) =>
-          n.title.toLowerCase().includes(q) ||
-          n.author.toLowerCase().includes(q) ||
-          (n.domain ?? "").toLowerCase().includes(q) ||
-          (n.text ?? "").toLowerCase().includes(q)
-      );
+    // Live feeds are already filtered server-side; bookmark snapshots need local filtering.
+    if (showBookmarks) {
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        result = result.filter(
+          (n) =>
+            n.title.toLowerCase().includes(q) ||
+            n.author.toLowerCase().includes(q) ||
+            (n.domain ?? "").toLowerCase().includes(q) ||
+            (n.text ?? "").toLowerCase().includes(q)
+        );
+      }
+      if (since !== "all") {
+        const cutoff = Date.now() - SINCE_SECONDS[since] * 1000;
+        result = result.filter((n) => {
+          const ms = Date.parse(n.published.replace(" UTC", "Z"));
+          return !Number.isNaN(ms) && ms >= cutoff;
+        });
+      }
     }
 
     return result;
-  }, [showBookmarks, searchQuery, bookmarkItems, items]);
+  }, [showBookmarks, searchQuery, since, bookmarkItems, items]);
 
   const stats = useMemo(() => {
-    const pool = showBookmarks ? bookmarkItems : items;
+    const pool = filtered;
     const totalComments = pool.reduce((sum, n) => sum + n.comments, 0);
     const avgPoints = pool.length ? Math.round(pool.reduce((sum, n) => sum + n.points, 0) / pool.length) : 0;
     const mostDiscussed = pool.reduce<typeof pool[number] | null>(
@@ -125,7 +144,7 @@ function HomeContent() {
       null
     );
     return { totalComments, avgPoints, mostDiscussed };
-  }, [showBookmarks, bookmarkItems, items]);
+  }, [filtered]);
 
   const baseCount = showBookmarks ? bookmarkItems.length : items.length;
   const heroLabel = showBookmarks
@@ -212,6 +231,29 @@ function HomeContent() {
           })}
         </div>
 
+        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Published since">
+          <span className="mr-1 text-xs font-medium text-muted-foreground">Published</span>
+          {SINCE_KEYS.map((s) => {
+            const active = since === s;
+            return (
+              <button
+                key={s}
+                type="button"
+                onClick={() => selectSince(s)}
+                aria-pressed={active}
+                className={cn(
+                  "h-9 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
+                  active
+                    ? "border-orange-500 bg-orange-500 text-white"
+                    : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
+                )}
+              >
+                {SINCE_LABELS[s]}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="mb-6 flex flex-wrap items-center gap-1.5" role="group" aria-label="News feed">
           {source === "hn" && FEEDS.map((f) => {
             const active = !showBookmarks && feed === f.key;
@@ -265,8 +307,17 @@ function HomeContent() {
           ) : (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
               <p className="text-lg font-medium text-foreground">No stories found</p>
-              <p className="text-sm">Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</p>
+              <p className="text-sm">
+                {!searchQuery.trim() && since !== "all"
+                  ? `Nothing published in ${SINCE_LABELS[since].toLowerCase()}.`
+                  : <>Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</>}
+              </p>
               <div className="mt-2 flex flex-wrap justify-center gap-2">
+                {since !== "all" && (
+                  <Button variant="outline" onClick={() => selectSince("all")}>
+                    Clear date filter
+                  </Button>
+                )}
                 {searchQuery && (
                   <Button variant="outline" onClick={() => setSearchInput("")}>
                     Clear search

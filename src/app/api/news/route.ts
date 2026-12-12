@@ -1,4 +1,4 @@
-import { FEED_KEYS, PAGE_SIZE, SOURCE_KEYS, type FeedKey, type NewsComment, type NewsItem, type SourceKey } from "@/types/news";
+import { FEED_KEYS, PAGE_SIZE, SINCE_KEYS, SINCE_SECONDS, SOURCE_KEYS, type FeedKey, type NewsComment, type NewsItem, type SinceKey, type SourceKey } from "@/types/news";
 
 const HN_BASE = "https://hacker-news.firebaseio.com/v0";
 const ALGOLIA_BASE = "https://hn.algolia.com/api/v1";
@@ -183,6 +183,21 @@ function parsePage(raw: string | null): number {
   return Number.isInteger(n) && n >= 1 && n <= 10 ? n : 1;
 }
 
+function parseSince(raw: string | null): SinceKey {
+  return SINCE_KEYS.includes(raw as SinceKey) ? (raw as SinceKey) : "all";
+}
+
+function sinceCutoffMs(since: SinceKey): number {
+  const seconds = SINCE_SECONDS[since];
+  return seconds ? Date.now() - seconds * 1000 : 0;
+}
+
+function filterSince(items: NewsItem[], since: SinceKey): NewsItem[] {
+  if (since === "all") return items;
+  const cutoff = sinceCutoffMs(since);
+  return items.filter((item) => timestampOf(item.published) >= cutoff);
+}
+
 function hnDiscussUrl(id: number): string {
   return `https://news.ycombinator.com/item?id=${id}`;
 }
@@ -209,7 +224,7 @@ function mapHnItem(item: HnItem): NewsItem {
   };
 }
 
-async function fetchFeedStories(feed: FeedKey, page = 1): Promise<NewsItem[]> {
+async function fetchFeedStories(feed: FeedKey, page = 1, since: SinceKey = "all"): Promise<NewsItem[]> {
   const ids: number[] = await fetch(`${HN_BASE}/${FEED_ENDPOINTS[feed]}.json`, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   }).then((r) => {
@@ -217,27 +232,49 @@ async function fetchFeedStories(feed: FeedKey, page = 1): Promise<NewsItem[]> {
     return r.json();
   });
 
-  // Preserve HN's own ranking order (feeds are already ranked) — do NOT re-sort by time.
-  // Jobs have no score/comments, Ask/Show often no url: normalization below handles nulls.
-  const offset = (page - 1) * PAGE_SIZE;
-  const items: (HnItem | null)[] = await mapWithConcurrency(ids.slice(offset, offset + PAGE_SIZE), 10, (id) =>
+  const fetchOne = (id: number) =>
     fetch(`${HN_BASE}/item/${id}.json`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
       .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null)
-  );
+      .catch(() => null) as Promise<HnItem | null>;
 
-  return items
-    .filter((item): item is HnItem => item !== null && !!item.title && (item.type === "story" || item.type === "job"))
-    .map(mapHnItem);
+  // Preserve HN's own ranking order (feeds are already ranked) — do NOT re-sort by time.
+  // Jobs have no score/comments, Ask/Show often no url: normalization below handles nulls.
+  if (since === "all") {
+    const offset = (page - 1) * PAGE_SIZE;
+    const items = await mapWithConcurrency(ids.slice(offset, offset + PAGE_SIZE), 10, fetchOne);
+    return items
+      .filter((item): item is HnItem => item !== null && !!item.title && (item.type === "story" || item.type === "job"))
+      .map(mapHnItem);
+  }
+
+  // Date-filtered pages are windows over the filtered ranking: scan ranked ids in
+  // chunks until this page is full (or the feed is exhausted), keeping HN order.
+  const cutoff = sinceCutoffMs(since);
+  const target = page * PAGE_SIZE;
+  const collected: NewsItem[] = [];
+  for (let start = 0; start < ids.length && collected.length < target; start += 60) {
+    const batch = await mapWithConcurrency(ids.slice(start, start + 60), 10, fetchOne);
+    for (const item of batch) {
+      if (!item?.title || (item.type !== "story" && item.type !== "job")) continue;
+      if ((item.time ?? 0) * 1000 < cutoff) continue;
+      collected.push(mapHnItem(item));
+      if (collected.length >= target) break;
+    }
+  }
+  return collected.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 }
 
-async function searchStories(feed: FeedKey, query: string, page = 1): Promise<NewsItem[]> {
+async function searchStories(feed: FeedKey, query: string, page = 1, since: SinceKey = "all"): Promise<NewsItem[]> {
   const params = new URLSearchParams({
     query,
     tags: SEARCH_TAGS[feed],
     hitsPerPage: String(PAGE_SIZE),
     page: String(page - 1), // Algolia pages are 0-based.
   });
+  if (since !== "all") {
+    // HN Algolia hits carry created_at_i (epoch seconds) — filter server-side (verified live).
+    params.set("numericFilters", `created_at_i >= ${Math.floor(sinceCutoffMs(since) / 1000)}`);
+  }
   const res = await fetch(`${ALGOLIA_BASE}/search?${params}`, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
@@ -323,15 +360,15 @@ function mapLobstersItem(item: LobstersItem, detail = false): NewsItem {
   };
 }
 
-async function fetchLobsters(query: string, page = 1): Promise<NewsItem[]> {
+async function fetchLobsters(query: string, page = 1, since: SinceKey = "all"): Promise<NewsItem[]> {
   // hottest.json ignores ?page= (verified live: page 2 returns page 1) — single page only.
   if (page > 1) return [];
   const data = await fetchJson<LobstersItem[]>("https://lobste.rs/hottest.json");
-  return data
+  const items = data
     .filter((item) => !!item.title && !!item.short_id)
     .filter((item) => matchesQuery(query, item.title, item.description_plain, (item.tags ?? []).join(" ")))
-    .slice(0, PAGE_SIZE)
     .map((item) => mapLobstersItem(item));
+  return filterSince(items, since).slice(0, PAGE_SIZE);
 }
 
 interface DevToArticle {
@@ -374,15 +411,39 @@ function mapDevArticle(a: DevToArticle, detail = false): NewsItem {
   };
 }
 
-async function fetchDevTo(query: string, page = 1): Promise<NewsItem[]> {
-  // DEV.to public API has no reliable full-text search param — fetch a wide top slice and filter here.
-  const perPage = query ? 100 : PAGE_SIZE;
-  const data = await fetchJson<DevToArticle[]>(`https://dev.to/api/articles?top=7&per_page=${perPage}&page=${page}`);
-  return data
-    .filter((a) => !!a.title)
-    .filter((a) => matchesQuery(query, a.title, a.description, (a.tag_list ?? []).join(" ")))
-    .slice(0, PAGE_SIZE)
-    .map((a) => mapDevArticle(a));
+async function fetchDevTo(query: string, page = 1, since: SinceKey = "all"): Promise<NewsItem[]> {
+  // DEV.to public API has no reliable full-text search or date param — fetch wide top slices and filter here.
+  const toItems = (data: DevToArticle[]) =>
+    filterSince(
+      data
+        .filter((a) => !!a.title)
+        .filter((a) => matchesQuery(query, a.title, a.description, (a.tag_list ?? []).join(" ")))
+        .map((a) => mapDevArticle(a)),
+      since
+    );
+
+  if (since === "all") {
+    const perPage = query ? 100 : PAGE_SIZE;
+    const data = await fetchJson<DevToArticle[]>(`https://dev.to/api/articles?top=7&per_page=${perPage}&page=${page}`);
+    return toItems(data).slice(0, PAGE_SIZE);
+  }
+
+  // Filtered pages are windows over the filtered list: scan upstream pages until
+  // this page is full (cap 3 pages = 300 candidates to bound latency).
+  const target = page * PAGE_SIZE;
+  const collected: NewsItem[] = [];
+  for (let upstreamPage = 1; upstreamPage <= 3 && collected.length < target; upstreamPage++) {
+    let data: DevToArticle[];
+    try {
+      data = await fetchJson<DevToArticle[]>(`https://dev.to/api/articles?top=7&per_page=100&page=${upstreamPage}`);
+    } catch {
+      if (upstreamPage === 1) throw new Error("DEV.to articles unavailable");
+      break;
+    }
+    if (!data.length) break;
+    collected.push(...toItems(data));
+  }
+  return collected.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 }
 
 interface GithubRelease {
@@ -426,7 +487,7 @@ function mapGithubRelease(repo: string, release: GithubRelease, detail = false):
   };
 }
 
-async function fetchGithubReleases(query: string, page = 1): Promise<NewsItem[]> {
+async function fetchGithubReleases(query: string, page = 1, since: SinceKey = "all"): Promise<NewsItem[]> {
   const perRepo = await Promise.allSettled(
     // 15s timeout: React's 50-release payload is large and slow under concurrency.
     GITHUB_REPOS.map((repo) => fetchJson<GithubRelease[]>(`https://api.github.com/repos/${repo}/releases?per_page=50&page=${page}`, 15_000))
@@ -459,14 +520,14 @@ async function fetchGithubReleases(query: string, page = 1): Promise<NewsItem[]>
     return true;
   });
 
-  return capped
+  const matched = capped
     .map(({ repo, release }) => {
       const item = mapGithubRelease(repo, release);
       return { item, haystack: `${item.title} ${item.text ?? ""} ${repo}` };
     })
     .filter(({ haystack }) => matchesQuery(query, haystack))
-    .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
     .map(({ item }) => item);
+  return filterSince(matched, since).slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 }
 
 interface RssFeedDef {
@@ -558,7 +619,7 @@ function parseFeedXml(xml: string, feedName: string): NewsItem[] {
   return items;
 }
 
-async function fetchRss(query: string, page = 1): Promise<NewsItem[]> {
+async function fetchRss(query: string, page = 1, since: SinceKey = "all"): Promise<NewsItem[]> {
   const perFeed = await Promise.allSettled(
     RSS_FEEDS.map(async (feed) => {
       const res = await fetch(feed.url, {
@@ -577,15 +638,15 @@ async function fetchRss(query: string, page = 1): Promise<NewsItem[]> {
 
   // Cap per feed so prolific feeds (OpenAI) don't crowd out quieter ones (Rust, Python).
   const perFeedCount = new Map<string, number>();
-  return all
+  const matched = all
     .filter((item) => {
       const n = (perFeedCount.get(item.author) ?? 0) + 1;
       if (n > 8) return false;
       perFeedCount.set(item.author, n);
       return true;
     })
-    .filter((item) => matchesQuery(query, item.title, item.text, item.author))
-    .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    .filter((item) => matchesQuery(query, item.title, item.text, item.author));
+  return filterSince(matched, since).slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 }
 
 function timestampOf(published: string): number {
@@ -782,6 +843,7 @@ export async function GET(request: Request) {
   const query = (searchParams.get("q") ?? "").trim();
   const itemParam = (searchParams.get("item") ?? "").trim();
   const page = parsePage(searchParams.get("page"));
+  const since = parseSince(searchParams.get("since"));
 
   // Detail view: ?item=<namespaced uid> -> { item, related } (404 when the item no longer resolves).
   if (itemParam) {
@@ -799,14 +861,15 @@ export async function GET(request: Request) {
     }
   }
 
+  const sinceSuffix = since === "all" ? "" : `:since-${since}`;
   const cacheKey =
     source === "hn"
       ? query
-        ? `hn:search:${feed}:${query.toLowerCase()}:p${page}`
-        : `hn:feed:${feed}:p${page}`
+        ? `hn:search:${feed}:${query.toLowerCase()}:p${page}${sinceSuffix}`
+        : `hn:feed:${feed}:p${page}${sinceSuffix}`
       : query
-        ? `${source}:${query.toLowerCase()}:p${page}`
-        : `${source}:p${page}`;
+        ? `${source}:${query.toLowerCase()}:p${page}${sinceSuffix}`
+        : `${source}:p${page}${sinceSuffix}`;
 
   const hit = cached(cacheKey);
   if (hit) return Response.json(hit);
@@ -815,19 +878,19 @@ export async function GET(request: Request) {
     let stories: NewsItem[];
     switch (source) {
       case "lobsters":
-        stories = await fetchLobsters(query, page);
+        stories = await fetchLobsters(query, page, since);
         break;
       case "devto":
-        stories = await fetchDevTo(query, page);
+        stories = await fetchDevTo(query, page, since);
         break;
       case "github":
-        stories = await fetchGithubReleases(query, page);
+        stories = await fetchGithubReleases(query, page, since);
         break;
       case "rss":
-        stories = await fetchRss(query, page);
+        stories = await fetchRss(query, page, since);
         break;
       default:
-        stories = query ? await searchStories(feed, query, page) : await fetchFeedStories(feed, page);
+        stories = query ? await searchStories(feed, query, page, since) : await fetchFeedStories(feed, page, since);
     }
     store(cacheKey, stories);
     return Response.json(stories);

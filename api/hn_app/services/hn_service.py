@@ -33,6 +33,12 @@ SEARCH_TAGS = {
 PAGE_SIZE = 30
 MAX_COMMENTS = 40
 MAX_COMMENT_DEPTH = 2
+SINCE_SECONDS = {"all": 0, "24h": 86_400, "7d": 604_800, "30d": 2_592_000}
+
+
+def _since_cutoff(since: str) -> int:
+    seconds = SINCE_SECONDS.get(since, 0)
+    return int(datetime.now(tz=timezone.utc).timestamp()) - seconds if seconds else 0
 STORY_CACHE: dict[int, dict] = {}
 CACHE_TTL_SECONDS = 120
 _cache_timestamp: float = 0.0
@@ -87,7 +93,7 @@ async def fetch_story(client: httpx.AsyncClient, story_id: int, sem: asyncio.Sem
         return None
 
 
-async def get_top_stories(limit: int = PAGE_SIZE, feed: str = "top", page: int = 1) -> list[dict]:
+async def get_top_stories(limit: int = PAGE_SIZE, feed: str = "top", page: int = 1, since: str = "all") -> list[dict]:
     _clear_expired_cache()
 
     sem = asyncio.Semaphore(CONCURRENCY_LIMIT)
@@ -95,12 +101,30 @@ async def get_top_stories(limit: int = PAGE_SIZE, feed: str = "top", page: int =
     async with httpx.AsyncClient(timeout=8.0) as client:
         ids = await fetch_top_story_ids(client, feed)
 
-        offset = (page - 1) * PAGE_SIZE
-        tasks = [fetch_story(client, sid, sem) for sid in ids[offset : offset + limit]]
-        results = await asyncio.gather(*tasks)
+        if since == "all":
+            offset = (page - 1) * PAGE_SIZE
+            tasks = [fetch_story(client, sid, sem) for sid in ids[offset : offset + limit]]
+            results = await asyncio.gather(*tasks)
+            items = [r for r in results if r is not None]
+        else:
+            # Date-filtered pages are windows over the filtered ranking: scan ranked
+            # ids in chunks until this page is full, keeping HN order.
+            cutoff = _since_cutoff(since)
+            target = page * PAGE_SIZE
+            collected: list[dict] = []
+            for start in range(0, len(ids), 60):
+                if len(collected) >= target:
+                    break
+                batch = await asyncio.gather(*[fetch_story(client, sid, sem) for sid in ids[start : start + 60]])
+                for item in batch:
+                    if item is None or (item.get("time") or 0) < cutoff:
+                        continue
+                    collected.append(item)
+                    if len(collected) >= target:
+                        break
+            items = collected[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
 
     # Preserve HN ranking order (feeds are already ranked) — do NOT re-sort by time.
-    items = [r for r in results if r is not None]
     for item in items:
         if item.get("title"):
             item["title"] = strip_html(item["title"])
@@ -118,14 +142,15 @@ def _epoch_from_iso(value: str | None) -> int:
         return 0
 
 
-async def search_stories(query: str, feed: str = "top", limit: int = PAGE_SIZE, page: int = 1) -> list[dict]:
+async def search_stories(query: str, feed: str = "top", limit: int = PAGE_SIZE, page: int = 1, since: str = "all") -> list[dict]:
     """HN full-text search via Algolia, normalized to the same raw shape as Firebase items."""
     tag = SEARCH_TAGS.get(feed, "story")
+    params: dict[str, object] = {"query": query, "tags": tag, "hitsPerPage": limit, "page": page - 1}  # Algolia is 0-based
+    if since != "all":
+        # HN Algolia hits carry created_at_i (epoch seconds) — filter server-side.
+        params["numericFilters"] = f"created_at_i >= {_since_cutoff(since)}"
     async with httpx.AsyncClient(timeout=8.0) as client:
-        resp = await client.get(
-            ALGOLIA_URL,
-            params={"query": query, "tags": tag, "hitsPerPage": limit, "page": page - 1},  # Algolia is 0-based
-        )
+        resp = await client.get(ALGOLIA_URL, params=params)
         resp.raise_for_status()
         try:
             body = resp.json()
@@ -257,7 +282,7 @@ def _map_lobsters_item(it: dict, detail: bool = False) -> dict:
     }
 
 
-async def fetch_lobsters(query: str = "", page: int = 1) -> list[dict]:
+async def fetch_lobsters(query: str = "", page: int = 1, since: str = "all") -> list[dict]:
     # hottest.json ignores ?page= (verified live: page 2 returns page 1) — single page only.
     if page > 1:
         return []
@@ -270,6 +295,9 @@ async def fetch_lobsters(query: str = "", page: int = 1) -> list[dict]:
         if not _matches(query, it.get("title"), it.get("description_plain"), " ".join(it.get("tags") or [])):
             continue
         items.append(_map_lobsters_item(it))
+    if since != "all":
+        cutoff = _since_cutoff(since)
+        items = [i for i in items if i["time"] >= cutoff]
     return items[:PAGE_SIZE]
 
 
@@ -300,19 +328,43 @@ def _map_dev_article(a: dict, detail: bool = False) -> dict:
     }
 
 
-async def fetch_devto(query: str = "", page: int = 1) -> list[dict]:
-    # DEV.to public API has no reliable full-text search param — fetch a wide top slice and filter here.
-    per_page = 100 if query else PAGE_SIZE
+async def fetch_devto(query: str = "", page: int = 1, since: str = "all") -> list[dict]:
+    # DEV.to public API has no reliable full-text search or date param — fetch wide top slices and filter here.
+    def to_items(data: list) -> list[dict]:
+        out: list[dict] = []
+        for a in data:
+            if not isinstance(a, dict) or not a.get("title"):
+                continue
+            if not _matches(query, a.get("title"), a.get("description"), " ".join(a.get("tag_list") or [])):
+                continue
+            out.append(_map_dev_article(a))
+        return out
+
+    if since == "all":
+        per_page = 100 if query else PAGE_SIZE
+        async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+            data = await _get_json(client, DEVTO_URL, params={"top": 7, "per_page": per_page, "page": page})
+        return to_items(data if isinstance(data, list) else [])[:PAGE_SIZE]
+
+    # Filtered pages are windows over the filtered list: scan upstream pages until
+    # this page is full (cap 3 pages = 300 candidates to bound latency).
+    cutoff = _since_cutoff(since)
+    target = page * PAGE_SIZE
+    collected: list[dict] = []
     async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
-        data = await _get_json(client, DEVTO_URL, params={"top": 7, "per_page": per_page, "page": page})
-    items: list[dict] = []
-    for a in data or []:
-        if not a.get("title"):
-            continue
-        if not _matches(query, a.get("title"), a.get("description"), " ".join(a.get("tag_list") or [])):
-            continue
-        items.append(_map_dev_article(a))
-    return items[:PAGE_SIZE]
+        for upstream_page in range(1, 4):
+            if len(collected) >= target:
+                break
+            try:
+                data = await _get_json(client, DEVTO_URL, params={"top": 7, "per_page": 100, "page": upstream_page})
+            except Exception as exc:  # noqa: BLE001 — mirror TS: first page outage is an error, later pages just stop the scan
+                if upstream_page == 1:
+                    raise RuntimeError("DEV.to articles unavailable") from exc
+                break
+            if not isinstance(data, list) or not data:
+                break
+            collected.extend(i for i in to_items(data) if i["time"] >= cutoff)
+    return collected[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
 
 
 def _map_github_release(repo: str, rel: dict, detail: bool = False) -> dict:
@@ -335,7 +387,7 @@ def _map_github_release(repo: str, rel: dict, detail: bool = False) -> dict:
     }
 
 
-async def fetch_github_releases(query: str = "", page: int = 1) -> list[dict]:
+async def fetch_github_releases(query: str = "", page: int = 1, since: str = "all") -> list[dict]:
     # 15s timeout: React's 50-release payload is large and slow under concurrency.
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=_github_headers()) as client:
         results = await asyncio.gather(
@@ -368,6 +420,9 @@ async def fetch_github_releases(query: str = "", page: int = 1) -> list[dict]:
         counts[item["author"]] = counts.get(item["author"], 0) + 1
         if counts[item["author"]] <= 6:
             capped.append(item)
+    if since != "all":
+        cutoff = _since_cutoff(since)
+        capped = [i for i in capped if i["time"] >= cutoff]
     return capped[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
 
 
@@ -476,7 +531,7 @@ async def _fetch_one_feed(name: str, url: str) -> list[dict]:
         return _parse_feed_xml(resp.text[:2_000_000], name)
 
 
-async def fetch_rss(query: str = "", page: int = 1) -> list[dict]:
+async def fetch_rss(query: str = "", page: int = 1, since: str = "all") -> list[dict]:
     results = await asyncio.gather(*[_fetch_one_feed(n, u) for n, u in RSS_FEEDS], return_exceptions=True)
     items: list[dict] = []
     for r in results:
@@ -494,6 +549,9 @@ async def fetch_rss(query: str = "", page: int = 1) -> list[dict]:
         if counts[item["author"]] <= 8:
             capped.append(item)
     filtered = [i for i in capped if _matches(query, i["title"], i.get("text"), i["author"])]
+    if since != "all":
+        cutoff = _since_cutoff(since)
+        filtered = [i for i in filtered if i["time"] >= cutoff]
     return filtered[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
 
 
