@@ -3,7 +3,7 @@
 import { Suspense, useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { CheckCheck, Download, Eye, EyeOff, Keyboard, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { CheckCheck, Download, Eye, EyeOff, Keyboard, RefreshCw, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
 import { CommandPalette, type PaletteItem } from "@/components/command-palette";
@@ -99,6 +99,7 @@ function HomeContent() {
   const [since, setSince] = useState<SinceKey>(() => parseSince(searchParams.get("since")));
   const [showBookmarks, setShowBookmarks] = useState(() => searchParams.get("bookmarks") === "1");
   const [unreadOnly, setUnreadOnly] = useState(() => searchParams.get("unread") === "1");
+  const [newOnly, setNewOnly] = useState(() => searchParams.get("new") === "1");
   const [bookmarkSort, setBookmarkSort] = useState<BookmarkSortKey>(() => parseBookmarkSort(searchParams.get("bsort")));
   const [confirmClearSaved, setConfirmClearSaved] = useState(false);
   const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
@@ -174,6 +175,11 @@ function HomeContent() {
   const selectUnreadOnly = useCallback((next: boolean) => {
     setUnreadOnly(next);
     syncUrl({ unread: next ? "1" : null });
+  }, [syncUrl]);
+
+  const selectNewOnly = useCallback((next: boolean) => {
+    setNewOnly(next);
+    syncUrl({ new: next ? "1" : null });
   }, [syncUrl]);
 
   const selectBookmarkSort = useCallback((next: BookmarkSortKey) => {
@@ -294,16 +300,19 @@ function HomeContent() {
     return result;
   }, [showBookmarks, searchQuery, since, bookmarkSort, bookmarkItems, items]);
 
-  const filtered = useMemo(
-    () => (unreadOnly ? localPool.filter((n) => !readIds.has(n.id)) : localPool),
-    [localPool, unreadOnly, readIds]
-  );
-  const unreadInPool = useMemo(() => localPool.filter((n) => !readIds.has(n.id)).length, [localPool, readIds]);
   const newIds = useMemo(() => {
     if (visitWatermark === null) return new Set<string>();
     return new Set(localPool.filter((n) => publishedMs(n.published) > visitWatermark).map((n) => n.id));
   }, [localPool, visitWatermark]);
+  const filtered = useMemo(() => {
+    let result = localPool;
+    if (unreadOnly) result = result.filter((n) => !readIds.has(n.id));
+    if (newOnly && !showBookmarks) result = result.filter((n) => newIds.has(n.id));
+    return result;
+  }, [localPool, unreadOnly, readIds, newOnly, showBookmarks, newIds]);
+  const unreadInPool = useMemo(() => localPool.filter((n) => !readIds.has(n.id)).length, [localPool, readIds]);
   const caughtUp = unreadOnly && localPool.length > 0 && filtered.length === 0;
+  const noNew = newOnly && !showBookmarks && localPool.length > 0 && filtered.length === 0;
   const allFilteredRead = filtered.length > 0 && filtered.every((n) => readIds.has(n.id));
 
   // Keyboard navigation over the visible stories (j/k move a real DOM focus to
@@ -468,6 +477,14 @@ function HomeContent() {
       run: () => selectUnreadOnly(!unreadOnly),
     },
     {
+      id: "action:new",
+      label: newOnly ? "Show stories of any age" : "Show new only",
+      section: "Actions",
+      hint: newOnly ? "On" : visitWatermark !== null && newIds.size ? `${newIds.size} new` : undefined,
+      disabled: showBookmarks || visitWatermark === null,
+      run: () => selectNewOnly(!newOnly),
+    },
+    {
       id: "action:refresh",
       label: "Refresh stories",
       section: "Actions",
@@ -598,6 +615,22 @@ function HomeContent() {
             );
           })}
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => selectNewOnly(!newOnly)}
+              aria-pressed={newOnly}
+              disabled={visitWatermark === null || showBookmarks}
+              title={visitWatermark === null ? "New stories appear from your next visit" : undefined}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
+                newOnly
+                  ? "border-orange-500 bg-orange-500 text-white"
+                  : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
+              )}
+            >
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              New only{localPool.length && !showBookmarks ? ` (${newIds.size})` : ""}
+            </button>
             <button
               type="button"
               onClick={() => selectUnreadOnly(!unreadOnly)}
@@ -747,15 +780,22 @@ function HomeContent() {
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
-              <p className="text-lg font-medium text-foreground">{caughtUp ? "All caught up" : "No stories found"}</p>
+              <p className="text-lg font-medium text-foreground">{noNew ? "No new stories" : caughtUp ? "All caught up" : "No stories found"}</p>
               <p className="text-sm">
-                {caughtUp
-                  ? "Everything shown here is already read."
-                  : !searchQuery.trim() && since !== "all"
-                    ? `Nothing published in ${SINCE_LABELS[since].toLowerCase()}.`
-                    : <>Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</>}
+                {noNew
+                  ? "Nothing here was published since your last visit."
+                  : caughtUp
+                    ? "Everything shown here is already read."
+                    : !searchQuery.trim() && since !== "all"
+                      ? `Nothing published in ${SINCE_LABELS[since].toLowerCase()}.`
+                      : <>Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</>}
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-2">
+                {newOnly && !showBookmarks && (
+                  <Button variant="outline" onClick={() => selectNewOnly(false)}>
+                    Show all stories
+                  </Button>
+                )}
                 {unreadOnly && (
                   <Button variant="outline" onClick={() => selectUnreadOnly(false)}>
                     Show read stories
@@ -786,7 +826,7 @@ function HomeContent() {
           )
         ) : (
           <>
-            {!showBookmarks && !unreadOnly && !searchQuery.trim() && continueItems.length > 0 && (
+            {!showBookmarks && !unreadOnly && !newOnly && !searchQuery.trim() && continueItems.length > 0 && (
               <section aria-label="Continue reading" className="mb-8">
                 <div className="mb-3 flex items-center gap-3">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Continue reading</h2>
