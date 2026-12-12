@@ -1,3 +1,4 @@
+import time
 from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Query
@@ -40,8 +41,11 @@ def _to_item(item: dict, source: str) -> NewsItem:
         discussUrl=item.get("discussUrl")
         or (f"https://news.ycombinator.com/item?id={raw_id}" if is_hn else None),
         domain=_domain(item.get("url")),
+        image=item.get("image"),
     )
 
+
+_CACHE: dict[str, tuple[float, list[dict]]] = {}
 
 router = APIRouter(prefix="/api", tags=["news"])
 
@@ -53,14 +57,24 @@ async def list_news(
     source: str = Query(default="hn", pattern="^(hn|lobsters|devto|github|rss)$"),
 ):
     query = q.strip()
-    if source == "lobsters":
-        raw = await fetch_lobsters(query)
-    elif source == "devto":
-        raw = await fetch_devto(query)
-    elif source == "github":
-        raw = await fetch_github_releases(query)
-    elif source == "rss":
-        raw = await fetch_rss(query)
+    # GitHub unauthenticated API is rate-limited (60/h/IP) and RSS changes slowly:
+    # cache non-HN sources at the router (HN has its own story cache in the service).
+    ttls = {"github": 1800, "rss": 1800}
+    cache_key = f"{source}:{query.lower()}"
+    hit = _CACHE.get(cache_key) if source != "hn" else None
+    if hit and time.monotonic() - hit[0] < ttls.get(source, 120):
+        raw = hit[1]
     else:
-        raw = await search_stories(query, feed) if query else await get_top_stories(limit=30, feed=feed)
+        if source == "lobsters":
+            raw = await fetch_lobsters(query)
+        elif source == "devto":
+            raw = await fetch_devto(query)
+        elif source == "github":
+            raw = await fetch_github_releases(query)
+        elif source == "rss":
+            raw = await fetch_rss(query)
+        else:
+            raw = await search_stories(query, feed) if query else await get_top_stories(limit=30, feed=feed)
+        if source != "hn":
+            _CACHE[cache_key] = (time.monotonic(), raw)
     return [_to_item(item, source) for item in raw if item.get("id") and item.get("title")]

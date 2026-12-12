@@ -29,4 +29,6 @@ export interface NewsItem {
   /** Link to the discussion/comments page. Present for HN + Lobsters + DEV.to; absent for GitHub/RSS. */
   discussUrl?: string;
   domain?: string | null;
+  /** Cover image URL when the source provides one (DEV.to). */
+  image?: string | null;
 }

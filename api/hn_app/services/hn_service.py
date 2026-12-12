@@ -154,12 +154,21 @@ async def search_stories(query: str, feed: str = "top", limit: int = 30) -> list
 USER_AGENT = "DevNews/1.0 (+https://github.com/NachoLedesma33)"
 LOBSTERS_URL = "https://lobste.rs/hottest.json"
 DEVTO_URL = "https://dev.to/api/articles"
-GITHUB_REPOS = ["vercel/next.js", "facebook/react", "nodejs/node"]
+GITHUB_REPOS = [
+    "vercel/next.js",
+    "react/react",
+    "nodejs/node",
+    "astral-sh/uv",
+    "rust-lang/rust",
+    "tailwindlabs/tailwindcss",
+]
 RSS_FEEDS = [
     ("Rust Blog", "https://blog.rust-lang.org/feed.xml"),
     ("Vercel", "https://vercel.com/changelog/feed.xml"),
     ("Python Insider", "https://blog.python.org/feeds/posts/default"),
     ("Cloudflare Blog", "https://blog.cloudflare.com/rss/"),
+    ("OpenAI", "https://openai.com/news/rss.xml"),
+    ("GitHub Changelog", "https://github.blog/changelog/feed/"),
 ]
 _PRERELEASE_TAG_RE = re.compile(r"-(alpha|beta|rc|canary|nightly|dev|pre)(\.|$)", re.IGNORECASE)
 
@@ -242,14 +251,16 @@ async def fetch_devto(query: str = "") -> list[dict]:
                 "text": _truncate(a.get("description")),
                 "comments": a.get("comments_count") or 0,
                 "discussUrl": a.get("url"),
+                "image": a.get("cover_image"),
             }
         )
     return items[:30]
 
 
 async def fetch_github_releases(query: str = "") -> list[dict]:
+    # 15s timeout: React's 50-release payload is large and slow under concurrency.
     async with httpx.AsyncClient(
-        timeout=8.0, headers={"user-agent": USER_AGENT, "accept": "application/vnd.github+json"}
+        timeout=15.0, follow_redirects=True, headers={"user-agent": USER_AGENT, "accept": "application/vnd.github+json"}
     ) as client:
         results = await asyncio.gather(
             *[_get_json(client, f"https://api.github.com/repos/{repo}/releases", {"per_page": 50}) for repo in GITHUB_REPOS],
@@ -288,7 +299,14 @@ async def fetch_github_releases(query: str = "") -> list[dict]:
     if not collected:
         raise RuntimeError("GitHub releases unavailable")
     collected.sort(key=lambda x: x["time"], reverse=True)
-    return collected[:30]
+    # Cap per repo so high-frequency repos (uv, Node) don't crowd out the rest.
+    capped: list[dict] = []
+    counts: dict[str, int] = {}
+    for item in collected:
+        counts[item["author"]] = counts.get(item["author"], 0) + 1
+        if counts[item["author"]] <= 6:
+            capped.append(item)
+    return capped[:30]
 
 
 def _xml_tag_text(block: str, names: list[str]) -> str | None:
@@ -371,7 +389,8 @@ def _parse_feed_xml(xml: str, feed_name: str) -> list[dict]:
 
 
 async def _fetch_one_feed(name: str, url: str) -> list[dict]:
-    async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+    # Vercel's feed 308-redirects to /atom — fetch() in the Next route follows redirects natively.
+    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, headers={"user-agent": USER_AGENT}) as client:
         resp = await client.get(url)
         resp.raise_for_status()
         return _parse_feed_xml(resp.text[:2_000_000], name)
@@ -387,4 +406,11 @@ async def fetch_rss(query: str = "") -> list[dict]:
     if not items:
         raise RuntimeError("RSS feeds unavailable")
     items.sort(key=lambda x: x["time"], reverse=True)
-    return [i for i in items if _matches(query, i["title"], i.get("text"), i["author"])][:30]
+    # Cap per feed so prolific feeds (OpenAI) don't crowd out quieter ones (Rust, Python).
+    capped: list[dict] = []
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item["author"]] = counts.get(item["author"], 0) + 1
+        if counts[item["author"]] <= 8:
+            capped.append(item)
+    return [i for i in capped if _matches(query, i["title"], i.get("text"), i["author"])][:30]

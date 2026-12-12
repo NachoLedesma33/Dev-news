@@ -18,6 +18,7 @@ class NewsItem(BaseModel):
     comments: int
     discussUrl: str | None = None
     domain: str | None = None
+    image: str | None = None
 
     @field_validator("published", mode="before")
     @classmethod

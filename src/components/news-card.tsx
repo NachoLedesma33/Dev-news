@@ -113,6 +113,10 @@ function HeroCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; book
             </>
           )}
         </div>
+        {item.image && (
+          // eslint-disable-next-line @next/next/no-img-element -- remote covers from DEV.to, fixed aspect box
+          <img src={item.image} alt="" loading="lazy" className="mb-4 aspect-[21/9] w-full rounded-lg object-cover" />
+        )}
         <h3 className="mb-3 text-xl font-bold leading-tight md:text-2xl text-foreground [overflow-wrap:anywhere]">
           <a
             href={item.url ?? discussUrlOf(item) ?? "#"}
@@ -162,19 +166,25 @@ function CompactCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; b
           <span className="text-muted-foreground/30" aria-hidden="true">|</span>
           <CommentsLink item={item} />
         </div>
-        <div className="grow min-w-0">
-          <h3 className="mb-1.5 text-base font-semibold leading-snug group-hover:text-orange-600 transition-colors text-foreground [overflow-wrap:anywhere]">
-            <a
-              href={item.url ?? discussUrlOf(item) ?? "#"}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-sm after:absolute after:inset-0 after:content-['']"
-            >
-              {item.title}
-            </a>
-          </h3>
-          {item.text && (
-            <p className="text-xs text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">{item.text}</p>
+        <div className="flex grow items-start gap-3 min-w-0">
+          <div className="min-w-0 grow">
+            <h3 className="mb-1.5 text-base font-semibold leading-snug group-hover:text-orange-600 transition-colors text-foreground [overflow-wrap:anywhere]">
+              <a
+                href={item.url ?? discussUrlOf(item) ?? "#"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-sm after:absolute after:inset-0 after:content-['']"
+              >
+                {item.title}
+              </a>
+            </h3>
+            {item.text && (
+              <p className="text-xs text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">{item.text}</p>
+            )}
+          </div>
+          {item.image && (
+            // eslint-disable-next-line @next/next/no-img-element -- remote covers from DEV.to, fixed thumb box
+            <img src={item.image} alt="" loading="lazy" className="h-16 w-24 shrink-0 rounded-md object-cover" />
           )}
         </div>
         <div className="flex min-w-0 items-center justify-between pt-1 -mb-2">

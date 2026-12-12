@@ -51,9 +51,16 @@ interface AlgoliaHit {
 
 const cache = new Map<string, { data: NewsItem[]; timestamp: number }>();
 
+// GitHub releases + RSS change slowly and GitHub unauthenticated API is rate-limited (60/h/IP)
+// — cache those sources much longer than the live HN feeds.
+const LONG_CACHE_TTL = 1_800_000;
+function ttlForKey(key: string): number {
+  return key.startsWith("github") || key.startsWith("rss") ? LONG_CACHE_TTL : CACHE_TTL;
+}
+
 function cached(key: string): NewsItem[] | null {
   const hit = cache.get(key);
-  if (!hit || Date.now() - hit.timestamp > CACHE_TTL) return null;
+  if (!hit || Date.now() - hit.timestamp > ttlForKey(key)) return null;
   return hit.data;
 }
 
@@ -131,9 +138,9 @@ function matchesQuery(query: string, ...fields: (string | null | undefined)[]): 
   return fields.some((f) => (f ?? "").toLowerCase().includes(q));
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
+async function fetchJson<T>(url: string, timeoutMs: number = FETCH_TIMEOUT_MS): Promise<T> {
   const res = await fetch(url, {
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: { "user-agent": USER_AGENT, accept: "application/json" },
   });
   if (!res.ok) throw new Error(`Upstream ${res.status} for ${url}`);
@@ -277,6 +284,7 @@ interface DevToArticle {
   public_reactions_count?: number;
   published_at?: string;
   created_at?: string;
+  cover_image?: string | null;
   tag_list?: string[];
   user?: { username?: string };
 }
@@ -305,6 +313,7 @@ async function fetchDevTo(query: string): Promise<NewsItem[]> {
         comments: a.comments_count ?? 0,
         discussUrl: a.url,
         domain: domainOf(a.url ?? null),
+        image: a.cover_image ?? null,
       };
     });
 }
@@ -320,11 +329,19 @@ interface GithubRelease {
   body?: string | null;
 }
 
-const GITHUB_REPOS = ["vercel/next.js", "facebook/react", "nodejs/node"] as const;
+const GITHUB_REPOS = [
+  "vercel/next.js",
+  "react/react",
+  "nodejs/node",
+  "astral-sh/uv",
+  "rust-lang/rust",
+  "tailwindlabs/tailwindcss",
+] as const;
 
 async function fetchGithubReleases(query: string): Promise<NewsItem[]> {
   const perRepo = await Promise.allSettled(
-    GITHUB_REPOS.map((repo) => fetchJson<GithubRelease[]>(`https://api.github.com/repos/${repo}/releases?per_page=50`))
+    // 15s timeout: React's 50-release payload is large and slow under concurrency.
+    GITHUB_REPOS.map((repo) => fetchJson<GithubRelease[]>(`https://api.github.com/repos/${repo}/releases?per_page=50`, 15_000))
   );
   const collected: { repo: string; release: GithubRelease }[] = [];
   perRepo.forEach((result, i) => {
@@ -341,7 +358,16 @@ async function fetchGithubReleases(query: string): Promise<NewsItem[]> {
   // Releases are chronological by nature — newest first across repos.
   collected.sort((a, b) => Date.parse(b.release.published_at ?? b.release.created_at ?? "") - Date.parse(a.release.published_at ?? a.release.created_at ?? ""));
 
-  return collected
+  // Cap per repo so high-frequency repos (uv, Node) don't crowd out the rest.
+  const perRepoCount = new Map<string, number>();
+  const capped = collected.filter(({ repo }) => {
+    const n = (perRepoCount.get(repo) ?? 0) + 1;
+    if (n > 6) return false;
+    perRepoCount.set(repo, n);
+    return true;
+  });
+
+  return capped
     .map(({ repo, release }) => {
       const name = release.name?.trim();
       const title = name && name !== release.tag_name ? `${repo}: ${stripHtml(name)}` : `${repo} ${release.tag_name}`;
@@ -378,6 +404,8 @@ const RSS_FEEDS: RssFeedDef[] = [
   { name: "Vercel", url: "https://vercel.com/changelog/feed.xml" },
   { name: "Python Insider", url: "https://blog.python.org/feeds/posts/default" },
   { name: "Cloudflare Blog", url: "https://blog.cloudflare.com/rss/" },
+  { name: "OpenAI", url: "https://openai.com/news/rss.xml" },
+  { name: "GitHub Changelog", url: "https://github.blog/changelog/feed/" },
 ];
 
 function xmlTagText(block: string, names: string[]): string | null {
@@ -449,7 +477,16 @@ async function fetchRss(query: string): Promise<NewsItem[]> {
   if (all.length === 0) throw new Error("RSS feeds unavailable");
 
   all.sort((a, b) => timestampOf(b.published) - timestampOf(a.published));
+
+  // Cap per feed so prolific feeds (OpenAI) don't crowd out quieter ones (Rust, Python).
+  const perFeedCount = new Map<string, number>();
   return all
+    .filter((item) => {
+      const n = (perFeedCount.get(item.author) ?? 0) + 1;
+      if (n > 8) return false;
+      perFeedCount.set(item.author, n);
+      return true;
+    })
     .filter((item) => matchesQuery(query, item.title, item.text, item.author))
     .slice(0, 30);
 }
