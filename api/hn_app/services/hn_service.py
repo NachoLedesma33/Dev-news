@@ -4,6 +4,8 @@ import json
 import re
 import threading
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlparse
 
 import httpx
 from httpx import HTTPError
@@ -145,3 +147,244 @@ async def search_stories(query: str, feed: str = "top", limit: int = 30) -> list
             }
         )
     return items
+
+
+# --- Slice 3: Lobsters / DEV.to / GitHub Releases / RSS (parity with Next route) ---
+
+USER_AGENT = "DevNews/1.0 (+https://github.com/NachoLedesma33)"
+LOBSTERS_URL = "https://lobste.rs/hottest.json"
+DEVTO_URL = "https://dev.to/api/articles"
+GITHUB_REPOS = ["vercel/next.js", "facebook/react", "nodejs/node"]
+RSS_FEEDS = [
+    ("Rust Blog", "https://blog.rust-lang.org/feed.xml"),
+    ("Vercel", "https://vercel.com/changelog/feed.xml"),
+    ("Python Insider", "https://blog.python.org/feeds/posts/default"),
+    ("Cloudflare Blog", "https://blog.cloudflare.com/rss/"),
+]
+_PRERELEASE_TAG_RE = re.compile(r"-(alpha|beta|rc|canary|nightly|dev|pre)(\.|$)", re.IGNORECASE)
+
+
+def _truncate(raw: str | None, limit: int = 500) -> str | None:
+    if not raw:
+        return None
+    clean = strip_html(raw)
+    if not clean:
+        return None
+    return clean[:limit].rstrip() + "…" if len(clean) > limit else clean
+
+
+def _matches(query: str, *fields: str | None) -> bool:
+    if not query:
+        return True
+    q = query.lower()
+    return any(q in (f or "").lower() for f in fields)
+
+
+async def _get_json(client: httpx.AsyncClient, url: str, params: dict | None = None):
+    resp = await client.get(url, params=params)
+    resp.raise_for_status()
+    return resp.json()
+
+
+async def fetch_lobsters(query: str = "") -> list[dict]:
+    async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+        data = await _get_json(client, LOBSTERS_URL)
+    items: list[dict] = []
+    for it in data or []:
+        if not it.get("title") or not it.get("short_id"):
+            continue
+        if not _matches(query, it.get("title"), it.get("description_plain"), " ".join(it.get("tags") or [])):
+            continue
+        url = it.get("url") or it.get("comments_url")
+        user = it.get("submitter_user") or "unknown"
+        items.append(
+            {
+                "id": f"lobsters:{it['short_id']}",
+                "source": "lobsters",
+                "title": strip_html(it["title"]),
+                "points": it.get("score") or 0,
+                "scoreLabel": "score",
+                "author": user,
+                "authorUrl": f"https://lobste.rs/~{user}" if user != "unknown" else None,
+                "time": _epoch_from_iso(it.get("created_at")),
+                "url": url,
+                "text": _truncate(it.get("description_plain") or it.get("description")),
+                "comments": it.get("comment_count") or 0,
+                "discussUrl": it.get("comments_url"),
+            }
+        )
+    return items[:30]
+
+
+async def fetch_devto(query: str = "") -> list[dict]:
+    # DEV.to public API has no reliable full-text search param — fetch a wide top slice and filter here.
+    per_page = 100 if query else 30
+    async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+        data = await _get_json(client, DEVTO_URL, params={"top": 7, "per_page": per_page})
+    items: list[dict] = []
+    for a in data or []:
+        if not a.get("title"):
+            continue
+        if not _matches(query, a.get("title"), a.get("description"), " ".join(a.get("tag_list") or [])):
+            continue
+        username = (a.get("user") or {}).get("username") or "unknown"
+        items.append(
+            {
+                "id": f"devto:{a['id']}",
+                "source": "devto",
+                "title": strip_html(a["title"]),
+                "points": a.get("positive_reactions_count") or a.get("public_reactions_count") or 0,
+                "scoreLabel": "reactions",
+                "author": username,
+                "authorUrl": f"https://dev.to/{username}",
+                "time": _epoch_from_iso(a.get("published_at") or a.get("created_at")),
+                "url": a.get("url"),
+                "text": _truncate(a.get("description")),
+                "comments": a.get("comments_count") or 0,
+                "discussUrl": a.get("url"),
+            }
+        )
+    return items[:30]
+
+
+async def fetch_github_releases(query: str = "") -> list[dict]:
+    async with httpx.AsyncClient(
+        timeout=8.0, headers={"user-agent": USER_AGENT, "accept": "application/vnd.github+json"}
+    ) as client:
+        results = await asyncio.gather(
+            *[_get_json(client, f"https://api.github.com/repos/{repo}/releases", {"per_page": 50}) for repo in GITHUB_REPOS],
+            return_exceptions=True,
+        )
+    collected: list[dict] = []
+    for repo, result in zip(GITHUB_REPOS, results, strict=False):
+        if isinstance(result, Exception) or not isinstance(result, list):
+            continue
+        for rel in result:
+            tag = rel.get("tag_name")
+            # Some repos (Node) publish alphas without the prerelease flag — filter by tag too.
+            if not tag or rel.get("draft") or rel.get("prerelease") or _PRERELEASE_TAG_RE.search(tag):
+                continue
+            name = (rel.get("name") or "").strip()
+            title = f"{repo}: {strip_html(name)}" if name and name != tag else f"{repo} {tag}"
+            text = _truncate(rel.get("body"))
+            if not _matches(query, title, text, repo):
+                continue
+            collected.append(
+                {
+                    "id": f"github:{repo}@{tag}",
+                    "source": "github",
+                    "title": title,
+                    "points": 0,
+                    "scoreLabel": None,
+                    "author": repo,
+                    "authorUrl": f"https://github.com/{repo}",
+                    "time": _epoch_from_iso(rel.get("published_at") or rel.get("created_at")),
+                    "url": rel.get("html_url"),
+                    "text": text,
+                    "comments": 0,
+                    "discussUrl": None,
+                }
+            )
+    if not collected:
+        raise RuntimeError("GitHub releases unavailable")
+    collected.sort(key=lambda x: x["time"], reverse=True)
+    return collected[:30]
+
+
+def _xml_tag_text(block: str, names: list[str]) -> str | None:
+    for name in names:
+        m = re.search(rf"<{re.escape(name)}[^>]*>(.*?)</{re.escape(name)}>", block, re.IGNORECASE | re.DOTALL)
+        if m:
+            unwrapped = re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", m.group(1), flags=re.DOTALL)
+            clean = strip_html(unwrapped)
+            if clean:
+                return clean
+    return None
+
+
+def _xml_link(block: str) -> str | None:
+    m = re.search(r"<link[^>]*>([^<\s]+)</link>", block, re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    hrefs = re.findall(r'<link[^>]*href="([^"]+)"', block, re.IGNORECASE)
+    for h in hrefs:
+        if not re.search(r"feed\.xml|/atom$|rss", h, re.IGNORECASE):
+            return h
+    return hrefs[0] if hrefs else None
+
+
+def _hash_id(raw: str) -> str:
+    h = 5381
+    for ch in raw:
+        h = ((h << 5) + h + ord(ch)) & 0xFFFFFFFF
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if h == 0:
+        return "0"
+    out = ""
+    while h:
+        out = digits[h % 36] + out
+        h //= 36
+    return out
+
+
+def _epoch_from_date_string(value: str | None) -> int:
+    if not value:
+        return 0
+    try:
+        dt = parsedate_to_datetime(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp())
+    except (TypeError, ValueError):
+        return _epoch_from_iso(value)
+
+
+def _parse_feed_xml(xml: str, feed_name: str) -> list[dict]:
+    items: list[dict] = []
+    for m in re.finditer(r"<(item|entry)[\s>].*?</\1>", xml, re.IGNORECASE | re.DOTALL):
+        block = m.group(0)
+        title = _xml_tag_text(block, ["title"])
+        link = _xml_link(block)
+        if not title or not link:
+            continue
+        guid = _xml_tag_text(block, ["guid", "id"]) or link
+        host = urlparse(link).hostname or "rss"
+        if host.startswith("www."):
+            host = host[4:]
+        items.append(
+            {
+                "id": f"rss:{host}:{_hash_id(f'{link}|{guid}')}",
+                "source": "rss",
+                "title": title,
+                "points": 0,
+                "scoreLabel": None,
+                "author": feed_name,
+                "authorUrl": None,
+                "time": _epoch_from_date_string(_xml_tag_text(block, ["pubDate", "published", "updated", "dc:date"])),
+                "url": link,
+                "text": _truncate(_xml_tag_text(block, ["description", "summary", "content:encoded"]), 400),
+                "comments": 0,
+                "discussUrl": None,
+            }
+        )
+    return items
+
+
+async def _fetch_one_feed(name: str, url: str) -> list[dict]:
+    async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+        resp = await client.get(url)
+        resp.raise_for_status()
+        return _parse_feed_xml(resp.text[:2_000_000], name)
+
+
+async def fetch_rss(query: str = "") -> list[dict]:
+    results = await asyncio.gather(*[_fetch_one_feed(n, u) for n, u in RSS_FEEDS], return_exceptions=True)
+    items: list[dict] = []
+    for r in results:
+        if isinstance(r, Exception):
+            continue
+        items.extend(r)
+    if not items:
+        raise RuntimeError("RSS feeds unavailable")
+    items.sort(key=lambda x: x["time"], reverse=True)
+    return [i for i in items if _matches(query, i["title"], i.get("text"), i["author"])][:30]

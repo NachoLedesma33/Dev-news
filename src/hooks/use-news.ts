@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import type { FeedKey, NewsItem } from "@/types/news";
+import type { FeedKey, NewsItem, SourceKey } from "@/types/news";
 import { fetchNews } from "@/services/news-api";
 import { mockNews } from "@/lib/mock-data";
 
@@ -14,7 +14,7 @@ interface UseNewsResult {
   refetch: () => void;
 }
 
-export function useNews(feed: FeedKey = "top", query = "", enabled = true): UseNewsResult {
+export function useNews(feed: FeedKey = "top", query = "", enabled = true, source: SourceKey = "hn"): UseNewsResult {
   const [items, setItems] = useState<NewsItem[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [refreshing, setRefreshing] = useState(false);
@@ -38,7 +38,7 @@ export function useNews(feed: FeedKey = "top", query = "", enabled = true): UseN
       if (hasLoadedRef.current) setRefreshing(true);
       else setLoading(true);
       try {
-        const data = await fetchNews(feed, query);
+        const data = await fetchNews(feed, query, source);
         if (!cancelled) {
           setItems(data);
           setError(null);
@@ -48,7 +48,8 @@ export function useNews(feed: FeedKey = "top", query = "", enabled = true): UseN
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Failed to fetch");
-          setItems((prev) => (prev.length ? prev : mockNews));
+          // Mock fallback is HN-shaped — only use it for the HN source, never leak it into other sources.
+          setItems((prev) => (prev.length ? prev : source === "hn" ? mockNews : []));
           hasLoadedRef.current = true;
         }
       } finally {
@@ -61,7 +62,7 @@ export function useNews(feed: FeedKey = "top", query = "", enabled = true): UseN
 
     load();
     return () => { cancelled = true; };
-  }, [feed, query, enabled, reloadKey]);
+  }, [feed, query, enabled, source, reloadKey]);
 
   return { items, loading, refreshing, error, updatedAt, refetch };
 }

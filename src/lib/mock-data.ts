@@ -4,7 +4,8 @@ const HN = "https://news.ycombinator.com";
 
 export const mockNews: NewsItem[] = [
   {
-    id: 1,
+    id: "hn:1",
+    source: "hn",
     title: "Show HN: I built an open-source AI code reviewer that catches bugs before PRs",
     points: 1847,
     author: "sylw99",
@@ -14,7 +15,8 @@ export const mockNews: NewsItem[] = [
     comments: 342,
   },
   {
-    id: 2,
+    id: "hn:2",
+    source: "hn",
     title: "The Rise and Fall of the $600M Verkada Hack",
     points: 1256,
     author: "todsacerdoti",
@@ -24,7 +26,8 @@ export const mockNews: NewsItem[] = [
     comments: 289,
   },
   {
-    id: 3,
+    id: "hn:3",
+    source: "hn",
     title: "Ask HN: What are you working on? (June 2026)",
     points: 1123,
     author: "dang",
@@ -34,7 +37,8 @@ export const mockNews: NewsItem[] = [
     comments: 876,
   },
   {
-    id: 4,
+    id: "hn:4",
+    source: "hn",
     title: "But what is a GPT? Transformers visualized",
     points: 987,
     author: "3blue1brown",
@@ -44,7 +48,8 @@ export const mockNews: NewsItem[] = [
     comments: 215,
   },
   {
-    id: 5,
+    id: "hn:5",
+    source: "hn",
     title: "SQLite in the Browser: A Technical Deep Dive",
     points: 876,
     author: "lovasoa",
@@ -54,7 +59,8 @@ export const mockNews: NewsItem[] = [
     comments: 178,
   },
   {
-    id: 6,
+    id: "hn:6",
+    source: "hn",
     title: "How we reduced Docker image size by 95%",
     points: 834,
     author: "dockerfan42",
@@ -64,7 +70,8 @@ export const mockNews: NewsItem[] = [
     comments: 203,
   },
   {
-    id: 7,
+    id: "hn:7",
+    source: "hn",
     title: "Let's build a full-text search engine in Go",
     points: 792,
     author: "philips",
@@ -74,8 +81,9 @@ export const mockNews: NewsItem[] = [
     comments: 145,
   },
   {
-    id: 8,
-    title: "Show HN: DVC 4.0 – data version control with SQL-based queries",
+    id: "hn:8",
+    source: "hn",
+    title: "Show HN: DVC 4.0 â€“ data version control with SQL-based queries",
     points: 721,
     author: "dberstein",
     published: "2026-06-01 16:30 UTC",
@@ -84,7 +92,8 @@ export const mockNews: NewsItem[] = [
     comments: 167,
   },
   {
-    id: 9,
+    id: "hn:9",
+    source: "hn",
     title: "Rust in the Linux Kernel: One Year Later",
     points: 698,
     author: "arjanmels",
@@ -94,7 +103,8 @@ export const mockNews: NewsItem[] = [
     comments: 312,
   },
   {
-    id: 10,
+    id: "hn:10",
+    source: "hn",
     title: "Why we switched from PostgreSQL to DuckDB for analytics",
     points: 654,
     author: "analytics_guy",
@@ -104,7 +114,8 @@ export const mockNews: NewsItem[] = [
     comments: 198,
   },
   {
-    id: 11,
+    id: "hn:11",
+    source: "hn",
     title: "My Todo list over engineering",
     points: 621,
     author: "todsacerdoti",
@@ -114,7 +125,8 @@ export const mockNews: NewsItem[] = [
     comments: 234,
   },
   {
-    id: 12,
+    id: "hn:12",
+    source: "hn",
     title: "Show HN: I made a DNS server in 200 lines of Python",
     points: 598,
     author: "pythonista",
@@ -124,7 +136,8 @@ export const mockNews: NewsItem[] = [
     comments: 145,
   },
   {
-    id: 13,
+    id: "hn:13",
+    source: "hn",
     title: "The CSS framework war is over. Here's what won.",
     points: 567,
     author: "frontend_dev",
@@ -134,7 +147,8 @@ export const mockNews: NewsItem[] = [
     comments: 423,
   },
   {
-    id: 14,
+    id: "hn:14",
+    source: "hn",
     title: "How Figma builds its real-time collaboration engine",
     points: 543,
     author: "figmateam",
@@ -144,7 +158,8 @@ export const mockNews: NewsItem[] = [
     comments: 167,
   },
   {
-    id: 15,
+    id: "hn:15",
+    source: "hn",
     title: "Building a serverless RAG pipeline with Cloudflare Workers",
     points: 512,
     author: "cloudflare_dev",
@@ -154,7 +169,8 @@ export const mockNews: NewsItem[] = [
     comments: 134,
   },
   {
-    id: 16,
+    id: "hn:16",
+    source: "hn",
     title: "Why does printf work? A deep dive into variadic functions in C",
     points: 498,
     author: "c_expert",
@@ -164,7 +180,8 @@ export const mockNews: NewsItem[] = [
     comments: 189,
   },
   {
-    id: 17,
+    id: "hn:17",
+    source: "hn",
     title: "PostgreSQL 19: What's new",
     points: 476,
     author: "pg_enthusiast",
@@ -174,7 +191,8 @@ export const mockNews: NewsItem[] = [
     comments: 156,
   },
   {
-    id: 18,
+    id: "hn:18",
+    source: "hn",
     title: "Ask HN: How do you stay motivated as a solo founder?",
     points: 454,
     author: "solo_founder",
@@ -184,7 +202,8 @@ export const mockNews: NewsItem[] = [
     comments: 345,
   },
   {
-    id: 19,
+    id: "hn:19",
+    source: "hn",
     title: "A minimalist guide to Tmux",
     points: 432,
     author: "terminal_wizard",
@@ -194,7 +213,8 @@ export const mockNews: NewsItem[] = [
     comments: 112,
   },
   {
-    id: 20,
+    id: "hn:20",
+    source: "hn",
     title: "Show HN: Open-source alternative to Notion with local-first sync",
     points: 412,
     author: "build_in_public",
@@ -204,7 +224,8 @@ export const mockNews: NewsItem[] = [
     comments: 267,
   },
   {
-    id: 21,
+    id: "hn:21",
+    source: "hn",
     title: "The hidden complexity of sorting algorithms",
     points: 398,
     author: "algo_expert",
@@ -214,7 +235,8 @@ export const mockNews: NewsItem[] = [
     comments: 145,
   },
   {
-    id: 22,
+    id: "hn:22",
+    source: "hn",
     title: "TypeScript 6.0 announced: exhaustiveness checking by default",
     points: 376,
     author: "ts_team",
@@ -224,7 +246,8 @@ export const mockNews: NewsItem[] = [
     comments: 298,
   },
   {
-    id: 23,
+    id: "hn:23",
+    source: "hn",
     title: "How I optimized a Python service to handle 1M requests/second",
     points: 354,
     author: "perf_ninja",
@@ -234,7 +257,8 @@ export const mockNews: NewsItem[] = [
     comments: 234,
   },
   {
-    id: 24,
+    id: "hn:24",
+    source: "hn",
     title: "Why functional programming matters (in 2026)",
     points: 332,
     author: "fp_advocate",
@@ -244,7 +268,8 @@ export const mockNews: NewsItem[] = [
     comments: 312,
   },
   {
-    id: 25,
+    id: "hn:25",
+    source: "hn",
     title: "Building a WebGL game in 48 hours: a post-mortem",
     points: 312,
     author: "game_jammer",
@@ -254,7 +279,8 @@ export const mockNews: NewsItem[] = [
     comments: 98,
   },
   {
-    id: 26,
+    id: "hn:26",
+    source: "hn",
     title: "The state of WebAssembly in 2026",
     points: 298,
     author: "wasm_watcher",
@@ -264,7 +290,8 @@ export const mockNews: NewsItem[] = [
     comments: 167,
   },
   {
-    id: 27,
+    id: "hn:27",
+    source: "hn",
     title: "How Uber migrated 200 microservices to Kubernetes",
     points: 276,
     author: "uber_eng",
@@ -274,7 +301,8 @@ export const mockNews: NewsItem[] = [
     comments: 189,
   },
   {
-    id: 28,
+    id: "hn:28",
+    source: "hn",
     title: "Show HN: I wrote a book on systems design for senior engineers",
     points: 254,
     author: "systems_author",
@@ -284,8 +312,9 @@ export const mockNews: NewsItem[] = [
     comments: 134,
   },
   {
-    id: 29,
-    title: "The database built for AI agents: Kùzu 2.0",
+    id: "hn:29",
+    source: "hn",
+    title: "The database built for AI agents: KÃ¹zu 2.0",
     points: 234,
     author: "kuzu_team",
     published: "2026-05-31 19:45 UTC",
@@ -294,7 +323,8 @@ export const mockNews: NewsItem[] = [
     comments: 87,
   },
   {
-    id: 30,
+    id: "hn:30",
+    source: "hn",
     title: "You don't need Docker: building reproducible dev environments with Nix",
     points: 212,
     author: "nix_fan",

@@ -1,9 +1,16 @@
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Query
 
 from hn_app.schemas.news import NewsItem
-from hn_app.services.hn_service import get_top_stories, search_stories
+from hn_app.services.hn_service import (
+    fetch_devto,
+    fetch_github_releases,
+    fetch_lobsters,
+    fetch_rss,
+    get_top_stories,
+    search_stories,
+)
 
 
 def _domain(url: str | None) -> str | None:
@@ -12,6 +19,30 @@ def _domain(url: str | None) -> str | None:
     host = urlparse(url).hostname or ""
     return host[4:] if host.startswith("www.") else (host or None)
 
+
+def _to_item(item: dict, source: str) -> NewsItem:
+    raw_id = item["id"]
+    is_hn = source == "hn"
+    author = item.get("author") or item.get("by") or "unknown"
+    return NewsItem(
+        id=raw_id if isinstance(raw_id, str) else f"hn:{raw_id}",
+        source=source,
+        title=item["title"],
+        points=item.get("points", item.get("score", 0)),
+        scoreLabel=item.get("scoreLabel") or ("points" if is_hn else None),
+        author=author,
+        authorUrl=item.get("authorUrl")
+        or (f"https://news.ycombinator.com/user?id={quote(author)}" if is_hn else None),
+        published=item.get("time", 0),
+        url=item.get("url"),
+        text=item.get("text"),
+        comments=item.get("comments", item.get("descendants", 0)),
+        discussUrl=item.get("discussUrl")
+        or (f"https://news.ycombinator.com/item?id={raw_id}" if is_hn else None),
+        domain=_domain(item.get("url")),
+    )
+
+
 router = APIRouter(prefix="/api", tags=["news"])
 
 
@@ -19,22 +50,17 @@ router = APIRouter(prefix="/api", tags=["news"])
 async def list_news(
     feed: str = Query(default="top", pattern="^(top|new|best|ask|show|job)$"),
     q: str = Query(default=""),
+    source: str = Query(default="hn", pattern="^(hn|lobsters|devto|github|rss)$"),
 ):
     query = q.strip()
-    raw = await search_stories(query, feed) if query else await get_top_stories(limit=30, feed=feed)
-    return [
-        NewsItem(
-            id=item["id"],
-            title=item["title"],
-            points=item.get("score", 0),
-            author=item.get("by", "unknown"),
-            published=item.get("time", 0),
-            url=item.get("url"),
-            text=item.get("text"),
-            comments=item.get("descendants", 0),
-            discussUrl=f"https://news.ycombinator.com/item?id={item['id']}",
-            domain=_domain(item.get("url")),
-        )
-        for item in raw
-        if item.get("id") and item.get("title")
-    ]
+    if source == "lobsters":
+        raw = await fetch_lobsters(query)
+    elif source == "devto":
+        raw = await fetch_devto(query)
+    elif source == "github":
+        raw = await fetch_github_releases(query)
+    elif source == "rss":
+        raw = await fetch_rss(query)
+    else:
+        raw = await search_stories(query, feed) if query else await get_top_stories(limit=30, feed=feed)
+    return [_to_item(item, source) for item in raw if item.get("id") and item.get("title")]

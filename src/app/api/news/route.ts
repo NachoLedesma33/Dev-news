@@ -1,9 +1,10 @@
-import { FEED_KEYS, type FeedKey, type NewsItem } from "@/types/news";
+import { FEED_KEYS, SOURCE_KEYS, type FeedKey, type NewsItem, type SourceKey } from "@/types/news";
 
 const HN_BASE = "https://hacker-news.firebaseio.com/v0";
 const ALGOLIA_BASE = "https://hn.algolia.com/api/v1";
 const CACHE_TTL = 120_000;
 const FETCH_TIMEOUT_MS = 8_000;
+const USER_AGENT = "DevNews/1.0 (+https://github.com/NachoLedesma33)";
 
 const FEED_ENDPOINTS: Record<FeedKey, string> = {
   top: "topstories",
@@ -112,8 +113,47 @@ function formatTime(ts: number): string {
   return new Date(ts * 1000).toISOString().replace("T", " ").replace(/\.\d{3}Z/, " UTC");
 }
 
+function formatIso(iso: string | null | undefined): string {
+  const ms = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isNaN(ms) ? formatTime(0) : formatTime(Math.floor(ms / 1000));
+}
+
+function truncateText(raw: string | null | undefined, max = 500): string | null {
+  if (!raw) return null;
+  const clean = stripHtml(raw);
+  if (!clean) return null;
+  return clean.length > max ? `${clean.slice(0, max).trimEnd()}…` : clean;
+}
+
+function matchesQuery(query: string, ...fields: (string | null | undefined)[]): boolean {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  return fields.some((f) => (f ?? "").toLowerCase().includes(q));
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    headers: { "user-agent": USER_AGENT, accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`Upstream ${res.status} for ${url}`);
+  return res.json() as Promise<T>;
+}
+
 function parseFeed(raw: string | null): FeedKey {
   return FEED_KEYS.includes(raw as FeedKey) ? (raw as FeedKey) : "top";
+}
+
+function parseSource(raw: string | null): SourceKey {
+  return SOURCE_KEYS.includes(raw as SourceKey) ? (raw as SourceKey) : "hn";
+}
+
+function hnDiscussUrl(id: number): string {
+  return `https://news.ycombinator.com/item?id=${id}`;
+}
+
+function hnAuthorUrl(author: string): string {
+  return `https://news.ycombinator.com/user?id=${encodeURIComponent(author)}`;
 }
 
 async function fetchFeedStories(feed: FeedKey): Promise<NewsItem[]> {
@@ -135,15 +175,18 @@ async function fetchFeedStories(feed: FeedKey): Promise<NewsItem[]> {
   return items
     .filter((item): item is HnItem => item !== null && !!item.title && (item.type === "story" || item.type === "job"))
     .map((item) => ({
-      id: item.id,
+      id: `hn:${item.id}`,
+      source: "hn" as const,
       title: stripHtml(item.title!),
       points: item.score ?? 0,
+      scoreLabel: "points",
       author: item.by ?? "unknown",
+      authorUrl: hnAuthorUrl(item.by ?? "unknown"),
       published: formatTime(item.time ?? 0),
       url: item.url ?? null,
       text: item.text ? stripHtml(item.text) : null,
       comments: item.descendants ?? 0,
-      discussUrl: `https://news.ycombinator.com/item?id=${item.id}`,
+      discussUrl: hnDiscussUrl(item.id),
       domain: domainOf(item.url ?? null),
     }));
 }
@@ -167,33 +210,292 @@ async function searchStories(feed: FeedKey, query: string): Promise<NewsItem[]> 
       const createdSec = hit.created_at ? Math.floor(Date.parse(hit.created_at) / 1000) : 0;
       const text = hit.story_text ?? hit.text ?? null;
       return {
-        id,
+        id: `hn:${id}`,
+        source: "hn" as const,
         title: stripHtml(hit.title!),
         points: hit.points ?? 0,
+        scoreLabel: "points",
         author: hit.author ?? "unknown",
+        authorUrl: hnAuthorUrl(hit.author ?? "unknown"),
         published: formatTime(Number.isNaN(createdSec) ? 0 : createdSec),
         url: hit.url ?? null,
         text: text ? stripHtml(text) : null,
         comments: hit.num_comments ?? 0,
-        discussUrl: `https://news.ycombinator.com/item?id=${id}`,
+        discussUrl: hnDiscussUrl(id),
         domain: domainOf(hit.url ?? null),
       };
     });
+}
+
+interface LobstersItem {
+  short_id: string;
+  created_at?: string;
+  title?: string;
+  url?: string;
+  score?: number;
+  comment_count?: number;
+  description_plain?: string;
+  description?: string;
+  submitter_user?: string;
+  tags?: string[];
+  comments_url?: string;
+}
+
+async function fetchLobsters(query: string): Promise<NewsItem[]> {
+  const data = await fetchJson<LobstersItem[]>("https://lobste.rs/hottest.json");
+  return data
+    .filter((item) => !!item.title && !!item.short_id)
+    .filter((item) => matchesQuery(query, item.title, item.description_plain, (item.tags ?? []).join(" ")))
+    .slice(0, 30)
+    .map((item) => {
+      const url = item.url || item.comments_url || null;
+      return {
+        id: `lobsters:${item.short_id}`,
+        source: "lobsters" as const,
+        title: stripHtml(item.title!),
+        points: item.score ?? 0,
+        scoreLabel: "score",
+        author: item.submitter_user ?? "unknown",
+        authorUrl: item.submitter_user ? `https://lobste.rs/~${item.submitter_user}` : null,
+        published: formatIso(item.created_at),
+        url,
+        text: truncateText(item.description_plain || item.description),
+        comments: item.comment_count ?? 0,
+        discussUrl: item.comments_url,
+        domain: domainOf(url),
+      };
+    });
+}
+
+interface DevToArticle {
+  id: number;
+  title?: string;
+  description?: string;
+  url?: string;
+  comments_count?: number;
+  positive_reactions_count?: number;
+  public_reactions_count?: number;
+  published_at?: string;
+  created_at?: string;
+  tag_list?: string[];
+  user?: { username?: string };
+}
+
+async function fetchDevTo(query: string): Promise<NewsItem[]> {
+  // DEV.to public API has no reliable full-text search param — fetch a wide top slice and filter here.
+  const perPage = query ? 100 : 30;
+  const data = await fetchJson<DevToArticle[]>(`https://dev.to/api/articles?top=7&per_page=${perPage}`);
+  return data
+    .filter((a) => !!a.title)
+    .filter((a) => matchesQuery(query, a.title, a.description, (a.tag_list ?? []).join(" ")))
+    .slice(0, 30)
+    .map((a) => {
+      const username = a.user?.username ?? "unknown";
+      return {
+        id: `devto:${a.id}`,
+        source: "devto" as const,
+        title: stripHtml(a.title!),
+        points: a.positive_reactions_count ?? a.public_reactions_count ?? 0,
+        scoreLabel: "reactions",
+        author: username,
+        authorUrl: `https://dev.to/${username}`,
+        published: formatIso(a.published_at ?? a.created_at),
+        url: a.url ?? null,
+        text: truncateText(a.description),
+        comments: a.comments_count ?? 0,
+        discussUrl: a.url,
+        domain: domainOf(a.url ?? null),
+      };
+    });
+}
+
+interface GithubRelease {
+  tag_name?: string;
+  name?: string | null;
+  html_url?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  published_at?: string | null;
+  created_at?: string;
+  body?: string | null;
+}
+
+const GITHUB_REPOS = ["vercel/next.js", "facebook/react", "nodejs/node"] as const;
+
+async function fetchGithubReleases(query: string): Promise<NewsItem[]> {
+  const perRepo = await Promise.allSettled(
+    GITHUB_REPOS.map((repo) => fetchJson<GithubRelease[]>(`https://api.github.com/repos/${repo}/releases?per_page=50`))
+  );
+  const collected: { repo: string; release: GithubRelease }[] = [];
+  perRepo.forEach((result, i) => {
+    if (result.status !== "fulfilled") return;
+    for (const release of result.value) {
+      // Some repos (Node) publish alphas/canaries without the prerelease flag — filter by tag too.
+      if (!release.tag_name || release.draft || release.prerelease) continue;
+      if (/-(alpha|beta|rc|canary|nightly|dev|pre)(\.|$)/i.test(release.tag_name)) continue;
+      collected.push({ repo: GITHUB_REPOS[i]!, release });
+    }
+  });
+  if (collected.length === 0) throw new Error("GitHub releases unavailable");
+
+  // Releases are chronological by nature — newest first across repos.
+  collected.sort((a, b) => Date.parse(b.release.published_at ?? b.release.created_at ?? "") - Date.parse(a.release.published_at ?? a.release.created_at ?? ""));
+
+  return collected
+    .map(({ repo, release }) => {
+      const name = release.name?.trim();
+      const title = name && name !== release.tag_name ? `${repo}: ${stripHtml(name)}` : `${repo} ${release.tag_name}`;
+      const text = truncateText(release.body);
+      return {
+        item: {
+          id: `github:${repo}@${release.tag_name}`,
+          source: "github" as const,
+          title,
+          points: 0,
+          author: repo,
+          authorUrl: `https://github.com/${repo}`,
+          published: formatIso(release.published_at ?? release.created_at),
+          url: release.html_url ?? null,
+          text,
+          comments: 0,
+          domain: domainOf(release.html_url ?? null),
+        } satisfies NewsItem,
+        haystack: `${title} ${text ?? ""} ${repo}`,
+      };
+    })
+    .filter(({ haystack }) => matchesQuery(query, haystack))
+    .slice(0, 30)
+    .map(({ item }) => item);
+}
+
+interface RssFeedDef {
+  name: string;
+  url: string;
+}
+
+const RSS_FEEDS: RssFeedDef[] = [
+  { name: "Rust Blog", url: "https://blog.rust-lang.org/feed.xml" },
+  { name: "Vercel", url: "https://vercel.com/changelog/feed.xml" },
+  { name: "Python Insider", url: "https://blog.python.org/feeds/posts/default" },
+  { name: "Cloudflare Blog", url: "https://blog.cloudflare.com/rss/" },
+];
+
+function xmlTagText(block: string, names: string[]): string | null {
+  for (const name of names) {
+    const match = block.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`, "i"));
+    if (match?.[1]) {
+      const unwrapped = match[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
+      const clean = stripHtml(unwrapped);
+      if (clean) return clean;
+    }
+  }
+  return null;
+}
+
+function xmlLink(block: string): string | null {
+  const textLink = block.match(/<link[^>]*>([^<\s]+)<\/link>/i);
+  if (textLink?.[1]) return textLink[1].trim();
+  const hrefs = [...block.matchAll(/<link[^>]*href="([^"]+)"/gi)].map((m) => m[1]!);
+  return hrefs.find((h) => !/feed\.xml|\/atom$|rss/i.test(h)) ?? hrefs[0] ?? null;
+}
+
+function hashId(raw: string): string {
+  let hash = 5381;
+  for (let i = 0; i < raw.length; i++) hash = ((hash << 5) + hash + raw.charCodeAt(i)) >>> 0;
+  return hash.toString(36);
+}
+
+function parseFeedXml(xml: string, feedName: string): NewsItem[] {
+  const blocks = xml.match(/<(item|entry)[\s>][\s\S]*?<\/\1>/gi) ?? [];
+  const items: NewsItem[] = [];
+  for (const block of blocks) {
+    const title = xmlTagText(block, ["title"]);
+    const link = xmlLink(block);
+    if (!title || !link) continue;
+    const dateRaw = xmlTagText(block, ["pubDate", "published", "updated", "dc:date"]);
+    const guid = xmlTagText(block, ["guid", "id"]) ?? link;
+    const description = xmlTagText(block, ["description", "summary", "content:encoded"]);
+    const host = domainOf(link) ?? "rss";
+    items.push({
+      id: `rss:${host}:${hashId(`${link}|${guid}`)}`,
+      source: "rss",
+      title,
+      points: 0,
+      author: feedName,
+      authorUrl: null,
+      published: formatIso(dateRaw),
+      url: link,
+      text: description ? truncateText(description, 400) : null,
+      comments: 0,
+      domain: host,
+    });
+  }
+  return items;
+}
+
+async function fetchRss(query: string): Promise<NewsItem[]> {
+  const perFeed = await Promise.allSettled(
+    RSS_FEEDS.map(async (feed) => {
+      const res = await fetch(feed.url, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        headers: { "user-agent": USER_AGENT },
+      });
+      if (!res.ok) throw new Error(`RSS ${res.status} for ${feed.name}`);
+      const xml = (await res.text()).slice(0, 2_000_000);
+      return parseFeedXml(xml, feed.name);
+    })
+  );
+  const all = perFeed.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  if (all.length === 0) throw new Error("RSS feeds unavailable");
+
+  all.sort((a, b) => timestampOf(b.published) - timestampOf(a.published));
+  return all
+    .filter((item) => matchesQuery(query, item.title, item.text, item.author))
+    .slice(0, 30);
+}
+
+function timestampOf(published: string): number {
+  const ms = Date.parse(published.replace(" UTC", "Z"));
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
+  const source = parseSource(searchParams.get("source"));
   const feed = parseFeed(searchParams.get("feed"));
   const query = (searchParams.get("q") ?? "").trim();
-  const cacheKey = query ? `search:${feed}:${query.toLowerCase()}` : `feed:${feed}`;
+  const cacheKey =
+    source === "hn"
+      ? query
+        ? `hn:search:${feed}:${query.toLowerCase()}`
+        : `hn:feed:${feed}`
+      : query
+        ? `${source}:${query.toLowerCase()}`
+        : source;
 
   const hit = cached(cacheKey);
   if (hit) return Response.json(hit);
 
   try {
-    const stories = query ? await searchStories(feed, query) : await fetchFeedStories(feed);
+    let stories: NewsItem[];
+    switch (source) {
+      case "lobsters":
+        stories = await fetchLobsters(query);
+        break;
+      case "devto":
+        stories = await fetchDevTo(query);
+        break;
+      case "github":
+        stories = await fetchGithubReleases(query);
+        break;
+      case "rss":
+        stories = await fetchRss(query);
+        break;
+      default:
+        stories = query ? await searchStories(feed, query) : await fetchFeedStories(feed);
+    }
     store(cacheKey, stories);
     return Response.json(stories);
   } catch (error) {

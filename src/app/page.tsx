@@ -11,7 +11,7 @@ import { useNews } from "@/hooks/use-news";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Button } from "@/components/ui/button";
 import { cn, formatNumber, timeAgo } from "@/lib/utils";
-import { FEED_KEYS, type FeedKey } from "@/types/news";
+import { FEED_KEYS, SOURCE_KEYS, SOURCE_LABELS, type FeedKey, type SourceKey } from "@/types/news";
 
 const FEEDS: { key: FeedKey; label: string; hero: string }[] = [
   { key: "top", label: "Top", hero: "Top story" },
@@ -26,17 +26,30 @@ function parseFeed(raw: string | null): FeedKey {
   return FEED_KEYS.includes(raw as FeedKey) ? (raw as FeedKey) : "top";
 }
 
+const SOURCES: { key: SourceKey; hero: string }[] = [
+  { key: "hn", hero: "" },
+  { key: "lobsters", hero: "Hottest on Lobsters" },
+  { key: "devto", hero: "Top DEV article" },
+  { key: "github", hero: "Latest release" },
+  { key: "rss", hero: "Latest post" },
+];
+
+function parseSource(raw: string | null): SourceKey {
+  return SOURCE_KEYS.includes(raw as SourceKey) ? (raw as SourceKey) : "hn";
+}
+
 function HomeContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [feed, setFeed] = useState<FeedKey>(() => parseFeed(searchParams.get("feed")));
+  const [source, setSource] = useState<SourceKey>(() => parseSource(searchParams.get("source")));
   const [showBookmarks, setShowBookmarks] = useState(() => searchParams.get("bookmarks") === "1");
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark } = useBookmarks();
   // Server (Algolia) does the search for live feeds; bookmarks are filtered locally from snapshots.
-  const { items, loading, refreshing, error, updatedAt, refetch } = useNews(feed, searchQuery, !showBookmarks);
+  const { items, loading, refreshing, error, updatedAt, refetch } = useNews(feed, searchQuery, !showBookmarks, source);
 
   const syncUrl = useCallback((patch: Record<string, string | null | undefined>) => {
     const params = new URLSearchParams(window.location.search);
@@ -62,6 +75,12 @@ function HomeContent() {
   }, [syncUrl]);
 
   const onToggleBookmarks = useCallback(() => setBookmarksMode(!showBookmarks), [setBookmarksMode, showBookmarks]);
+
+  const selectSource = useCallback((next: SourceKey) => {
+    setSource(next);
+    syncUrl({ source: next === "hn" ? null : next, bookmarks: showBookmarks ? null : undefined });
+    if (showBookmarks) setShowBookmarks(false);
+  }, [syncUrl, showBookmarks]);
 
   const selectFeed = useCallback((next: FeedKey) => {
     setFeed(next);
@@ -98,10 +117,10 @@ function HomeContent() {
   }, [showBookmarks, searchQuery, bookmarkItems, items]);
 
   const stats = useMemo(() => {
-    const source = showBookmarks ? bookmarkItems : items;
-    const totalComments = source.reduce((sum, n) => sum + n.comments, 0);
-    const avgPoints = source.length ? Math.round(source.reduce((sum, n) => sum + n.points, 0) / source.length) : 0;
-    const mostDiscussed = source.reduce<typeof source[number] | null>(
+    const pool = showBookmarks ? bookmarkItems : items;
+    const totalComments = pool.reduce((sum, n) => sum + n.comments, 0);
+    const avgPoints = pool.length ? Math.round(pool.reduce((sum, n) => sum + n.points, 0) / pool.length) : 0;
+    const mostDiscussed = pool.reduce<typeof pool[number] | null>(
       (best, n) => (best === null || n.comments > best.comments ? n : best),
       null
     );
@@ -109,9 +128,13 @@ function HomeContent() {
   }, [showBookmarks, bookmarkItems, items]);
 
   const baseCount = showBookmarks ? bookmarkItems.length : items.length;
-  const heroLabel = searchQuery.trim() && !showBookmarks
-    ? "Top result"
-    : (FEEDS.find((f) => f.key === feed)?.hero ?? "Top story");
+  const heroLabel = showBookmarks
+    ? "Saved story"
+    : searchQuery.trim()
+      ? "Top result"
+      : source === "hn"
+        ? (FEEDS.find((f) => f.key === feed)?.hero ?? "Top story")
+        : (SOURCES.find((s) => s.key === source)?.hero ?? "Top story");
 
   const [hero, ...rest] = filtered;
 
@@ -154,21 +177,43 @@ function HomeContent() {
       />
 
       <main className="mx-auto max-w-6xl px-4 py-6">
-        <h1 className="sr-only">Dev News — Hacker News stories</h1>
+        <h1 className="sr-only">Dev News — stories from Hacker News, Lobsters, DEV.to, GitHub Releases and RSS</h1>
         <p className="sr-only" aria-live="polite">
           {filtered.length} {filtered.length === 1 ? "story" : "stories"} shown
         </p>
         {error && (
           <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-            <p>Live stories unavailable. Showing offline examples.</p>
+            <p>{source === "hn" ? "Live stories unavailable. Showing offline examples." : `This source is unavailable right now (${SOURCE_LABELS[source]}).`}</p>
             <Button variant="outline" size="sm" onClick={refetch} className="ml-auto h-8">
               Retry
             </Button>
           </div>
         )}
 
+        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="News source">
+          {SOURCES.map((s) => {
+            const active = !showBookmarks && source === s.key;
+            return (
+              <button
+                key={s.key}
+                type="button"
+                onClick={() => selectSource(s.key)}
+                aria-pressed={active}
+                className={cn(
+                  "h-10 rounded-full border px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
+                  active
+                    ? "border-orange-600 bg-orange-600 text-white"
+                    : "border-border bg-muted/50 hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
+                )}
+              >
+                {SOURCE_LABELS[s.key]}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="mb-6 flex flex-wrap items-center gap-1.5" role="group" aria-label="News feed">
-          {FEEDS.map((f) => {
+          {source === "hn" && FEEDS.map((f) => {
             const active = !showBookmarks && feed === f.key;
             return (
               <button
@@ -255,7 +300,7 @@ function HomeContent() {
                     <div className="mt-1 text-[10px] text-right text-muted-foreground tabular-nums">{formatNumber(filtered.length)} / {formatNumber(baseCount)}</div>
                   </div>
                   <div className="rounded-none border border-dashed-grid p-4">
-                    <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Most discussed</div>
+                    <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">{stats.mostDiscussed && stats.mostDiscussed.comments > 0 ? "Most discussed" : "Latest"}</div>
                     {stats.mostDiscussed ? (
                       <div className="mt-1">
                         <div className="text-2xl font-bold font-heading text-orange-500 tabular-nums">
@@ -264,7 +309,7 @@ function HomeContent() {
                         </div>
                         <p className="mt-1 line-clamp-2 text-sm text-foreground [overflow-wrap:anywhere]">{stats.mostDiscussed.title}</p>
                         <p className="mt-1 text-[10px] text-muted-foreground tabular-nums">
-                          avg {formatNumber(stats.avgPoints)} pts · {formatNumber(stats.totalComments)} total comments
+                          {stats.avgPoints > 0 ? <>avg {formatNumber(stats.avgPoints)} pts · </> : null}{formatNumber(stats.totalComments)} total comments
                         </p>
                       </div>
                     ) : (

@@ -8,8 +8,8 @@ import type { NewsItem } from "@/types/news";
 
 interface NewsTableProps {
   items: NewsItem[];
-  bookmarks: Set<number>;
-  onToggleBookmark: (id: number, item?: NewsItem) => void;
+  bookmarks: Set<string>;
+  onToggleBookmark: (id: string, item?: NewsItem) => void;
 }
 
 export const NewsTable = memo(function NewsTable({ items, bookmarks, onToggleBookmark }: NewsTableProps) {

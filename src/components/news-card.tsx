@@ -5,9 +5,9 @@ import { Bookmark, Clock, MessageSquare, ArrowUp, ExternalLink } from "lucide-re
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn, timeAgo, formatNumber } from "@/lib/utils";
-import type { NewsItem } from "@/types/news";
+import { SOURCE_LABELS, type NewsItem } from "@/types/news";
 
-type Toggle = (id: number, item?: NewsItem) => void;
+type Toggle = (id: string, item?: NewsItem) => void;
 
 function handleBookmark(e: React.MouseEvent, item: NewsItem, toggle: Toggle) {
   e.preventDefault();
@@ -15,8 +15,20 @@ function handleBookmark(e: React.MouseEvent, item: NewsItem, toggle: Toggle) {
   toggle(item.id, item);
 }
 
-function discussUrlOf(item: NewsItem): string {
-  return item.discussUrl ?? `https://news.ycombinator.com/item?id=${item.id}`;
+function discussUrlOf(item: NewsItem): string | undefined {
+  if (item.discussUrl) return item.discussUrl;
+  // Legacy snapshots/mocks may lack discussUrl — HN ids are namespaced `hn:<n>`.
+  const numeric = item.id.startsWith("hn:") ? item.id.slice(3) : item.id;
+  if (/^\d+$/.test(numeric)) return `https://news.ycombinator.com/item?id=${numeric}`;
+  return undefined;
+}
+
+function sourceLabelOf(item: NewsItem): string {
+  return SOURCE_LABELS[item.source ?? "hn"];
+}
+
+function scoreLabelOf(item: NewsItem): string {
+  return item.scoreLabel ?? "points";
 }
 
 interface NewsCardProps {
@@ -44,17 +56,33 @@ function BookmarkButton({ item, bookmarked, onToggleBookmark, className }: { ite
 }
 
 function CommentsLink({ item, withLabel = false }: { item: NewsItem; withLabel?: boolean }) {
+  const discussUrl = discussUrlOf(item);
+  if (!discussUrl) return null;
   return (
     <a
-      href={discussUrlOf(item)}
+      href={discussUrl}
       target="_blank"
       rel="noopener noreferrer"
       className="relative z-10 inline-flex items-center gap-1 rounded-sm hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
-      aria-label={`${formatNumber(item.comments)} comments on Hacker News`}
+      aria-label={`${formatNumber(item.comments)} comments on ${sourceLabelOf(item)}`}
     >
       <MessageSquare className="size-4" aria-hidden="true" />
       {formatNumber(item.comments)}
       {withLabel && " comments"}
+    </a>
+  );
+}
+
+function AuthorByline({ item }: { item: NewsItem }) {
+  if (!item.authorUrl) return <span>by {item.author}</span>;
+  return (
+    <a
+      href={item.authorUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="relative z-10 rounded-sm hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+    >
+      by {item.author}
     </a>
   );
 }
@@ -64,17 +92,17 @@ function HeroCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; book
     <Card className={cn("relative h-full overflow-hidden border-0 bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-950/20 dark:to-amber-950/20 transition-[box-shadow] hover:shadow-md", cardFocusRing)}>
       <CardContent className="min-w-0 p-6 md:p-8">
         <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          <ArrowUp className="size-4 text-orange-500" aria-hidden="true" />
-          <span className="font-medium text-orange-600 tabular-nums">{formatNumber(item.points)} points</span>
-          <span aria-hidden="true">·</span>
-          <a
-            href={`https://news.ycombinator.com/user?id=${encodeURIComponent(item.author)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="relative z-10 rounded-sm hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
-          >
-            by {item.author}
-          </a>
+          <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-100/60 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">
+            {sourceLabelOf(item)}
+          </span>
+          {item.points !== 0 && (
+            <>
+              <ArrowUp className="size-4 text-orange-500" aria-hidden="true" />
+              <span className="font-medium text-orange-600 tabular-nums">{formatNumber(item.points)} {scoreLabelOf(item)}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
+          <AuthorByline item={item} />
           {item.domain && (
             <>
               <span aria-hidden="true">·</span>
@@ -87,7 +115,7 @@ function HeroCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; book
         </div>
         <h3 className="mb-3 text-xl font-bold leading-tight md:text-2xl text-foreground [overflow-wrap:anywhere]">
           <a
-            href={item.url ?? discussUrlOf(item)}
+            href={item.url ?? discussUrlOf(item) ?? "#"}
             target="_blank"
             rel="noopener noreferrer"
             className="rounded-sm after:absolute after:inset-0 after:content-[''] hover:text-orange-700 dark:hover:text-orange-400"
@@ -116,11 +144,15 @@ function CompactCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; b
     <Card className={cn("group relative h-full min-w-0 transition-[box-shadow,border-color] hover:shadow-md hover:border-orange-200 dark:hover:border-orange-800", cardFocusRing)}>
       <CardContent className="flex h-full min-w-0 flex-col p-4">
         <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1 font-medium text-orange-500 tabular-nums">
-            <ArrowUp className="size-3.5" aria-hidden="true" />
-            {formatNumber(item.points)}
-          </span>
-          <span className="text-muted-foreground/30" aria-hidden="true">|</span>
+          {item.points !== 0 && (
+            <>
+              <span className="inline-flex items-center gap-1 font-medium text-orange-500 tabular-nums" aria-label={`${formatNumber(item.points)} ${scoreLabelOf(item)}`}>
+                <ArrowUp className="size-3.5" aria-hidden="true" />
+                {formatNumber(item.points)}
+              </span>
+              <span className="text-muted-foreground/30" aria-hidden="true">|</span>
+            </>
+          )}
           <span className="max-w-full truncate">{item.author}</span>
           <span className="text-muted-foreground/30" aria-hidden="true">|</span>
           <span className="inline-flex items-center gap-1 tabular-nums">
@@ -133,7 +165,7 @@ function CompactCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; b
         <div className="grow min-w-0">
           <h3 className="mb-1.5 text-base font-semibold leading-snug group-hover:text-orange-600 transition-colors text-foreground [overflow-wrap:anywhere]">
             <a
-              href={item.url ?? discussUrlOf(item)}
+              href={item.url ?? discussUrlOf(item) ?? "#"}
               target="_blank"
               rel="noopener noreferrer"
               className="rounded-sm after:absolute after:inset-0 after:content-['']"
@@ -146,11 +178,9 @@ function CompactCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; b
           )}
         </div>
         <div className="flex min-w-0 items-center justify-between pt-1 -mb-2">
-          {item.domain ? (
-            <span className="max-w-[65%] truncate text-[11px] text-muted-foreground">{item.domain}</span>
-          ) : (
-            <span />
-          )}
+          <span className="max-w-[65%] truncate text-[11px] text-muted-foreground">
+            {sourceLabelOf(item)}{item.domain ? ` · ${item.domain}` : ""}
+          </span>
           <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className="-mr-2" />
         </div>
       </CardContent>

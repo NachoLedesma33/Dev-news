@@ -7,19 +7,28 @@ import type { NewsItem } from "@/types/news";
 // as soon as it rotates out of the fetched top-30.
 const STORAGE_KEY = "devnews-bookmarks-v2";
 
+function normalizeItem(raw: unknown): NewsItem | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const item = raw as NewsItem & { id: string | number };
+  if (typeof item.title !== "string") return null;
+  // v2 snapshots from Slice 1 stored bare numeric HN ids — namespace them.
+  if (typeof item.id === "number") {
+    return { ...item, id: `hn:${item.id}`, source: item.source ?? "hn" };
+  }
+  if (typeof item.id === "string" && item.source) return item;
+  return null;
+}
+
 function loadBookmarks(): NewsItem[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is NewsItem =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as NewsItem).id === "number" &&
-        typeof (item as NewsItem).title === "string"
-    );
+    return parsed.flatMap((entry) => {
+      const item = normalizeItem(entry);
+      return item ? [item] : [];
+    });
   } catch {
     return [];
   }
@@ -36,7 +45,7 @@ function saveBookmarks(items: NewsItem[]) {
 export function useBookmarks() {
   const [bookmarkItems, setBookmarkItems] = useState<NewsItem[]>(loadBookmarks);
 
-  const toggleBookmark = useCallback((id: number, item?: NewsItem) => {
+  const toggleBookmark = useCallback((id: string, item?: NewsItem) => {
     setBookmarkItems((prev) => {
       const exists = prev.some((b) => b.id === id);
       let next: NewsItem[];
