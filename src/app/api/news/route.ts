@@ -1,4 +1,4 @@
-import { FEED_KEYS, PAGE_SIZE, SOURCE_KEYS, type FeedKey, type NewsItem, type SourceKey } from "@/types/news";
+import { FEED_KEYS, PAGE_SIZE, SOURCE_KEYS, type FeedKey, type NewsComment, type NewsItem, type SourceKey } from "@/types/news";
 
 const HN_BASE = "https://hacker-news.firebaseio.com/v0";
 const ALGOLIA_BASE = "https://hn.algolia.com/api/v1";
@@ -35,6 +35,9 @@ interface HnItem {
   text?: string;
   descendants?: number;
   type?: string;
+  kids?: number[];
+  deleted?: boolean;
+  dead?: boolean;
 }
 
 interface AlgoliaHit {
@@ -265,6 +268,17 @@ async function searchStories(feed: FeedKey, query: string, page = 1): Promise<Ne
     });
 }
 
+interface LobstersComment {
+  short_id?: string;
+  created_at?: string;
+  comment_plain?: string;
+  comment?: string;
+  depth?: number;
+  is_deleted?: boolean;
+  is_moderated?: boolean;
+  commenting_user?: { username?: string } | string | null;
+}
+
 interface LobstersItem {
   short_id: string;
   created_at?: string;
@@ -277,6 +291,17 @@ interface LobstersItem {
   submitter_user?: string;
   tags?: string[];
   comments_url?: string;
+  comments?: LobstersComment[];
+}
+
+interface DevComment {
+  id_code?: string;
+  id?: number;
+  created_at?: string;
+  body_html?: string;
+  body_markdown?: string;
+  user?: { username?: string };
+  children?: DevComment[];
 }
 
 function mapLobstersItem(item: LobstersItem, detail = false): NewsItem {
@@ -617,6 +642,119 @@ async function fetchSingleItem(source: SourceKey, uid: string): Promise<NewsItem
   }
 }
 
+// --- Slice 8: in-app discussion comments on the detail view (HN / Lobsters / DEV.to) ---
+
+const MAX_COMMENTS = 40;
+const MAX_COMMENT_DEPTH = 2;
+
+async function fetchHnJson(id: number): Promise<HnItem | null> {
+  return (await fetch(`${HN_BASE}/item/${id}.json`, {
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null)) as HnItem | null;
+}
+
+async function fetchHnComments(rootId: number): Promise<NewsComment[]> {
+  const root = await fetchHnJson(rootId);
+  if (!root?.kids?.length) return [];
+  const out: NewsComment[] = [];
+  async function walk(ids: number[], depth: number): Promise<void> {
+    if (depth > MAX_COMMENT_DEPTH || out.length >= MAX_COMMENTS || !ids.length) return;
+    const nodes = await mapWithConcurrency(ids.slice(0, MAX_COMMENTS - out.length), 10, fetchHnJson);
+    for (const node of nodes) {
+      if (out.length >= MAX_COMMENTS) break;
+      if (!node || node.type !== "comment" || node.deleted || node.dead || !node.text) continue;
+      const text = truncateText(node.text, 1000);
+      if (!text) continue;
+      const author = node.by ?? "unknown";
+      out.push({
+        id: `hn:${node.id}`,
+        author,
+        authorUrl: `https://news.ycombinator.com/user?id=${encodeURIComponent(author)}`,
+        published: formatTime(node.time ?? 0),
+        text,
+        depth,
+      });
+      if (node.kids?.length) await walk(node.kids, depth + 1);
+    }
+  }
+  await walk(root.kids, 0);
+  return out;
+}
+
+async function fetchLobstersComments(shortId: string): Promise<NewsComment[]> {
+  const data = await fetchJson<LobstersItem>(`https://lobste.rs/s/${encodeURIComponent(shortId)}.json`).catch(() => null);
+  if (!data?.comments) return [];
+  const out: NewsComment[] = [];
+  for (const c of data.comments) {
+    if (out.length >= MAX_COMMENTS) break;
+    if (c.is_deleted || c.is_moderated) continue;
+    const text = truncateText(c.comment_plain || c.comment, 1000);
+    if (!text) continue;
+    const username =
+      typeof c.commenting_user === "string" ? c.commenting_user : (c.commenting_user?.username ?? "unknown");
+    out.push({
+      id: `lobsters:${c.short_id ?? out.length}`,
+      author: username,
+      authorUrl: username !== "unknown" ? `https://lobste.rs/~${username}` : null,
+      published: formatIso(c.created_at),
+      text,
+      depth: Math.min(c.depth ?? 0, MAX_COMMENT_DEPTH),
+    });
+  }
+  return out;
+}
+
+function flattenDevComments(list: DevComment[], depth: number, out: NewsComment[]): void {
+  for (const c of list) {
+    if (out.length >= MAX_COMMENTS) return;
+    const text = truncateText(c.body_html || c.body_markdown, 1000);
+    const username = c.user?.username ?? "unknown";
+    if (text) {
+      out.push({
+        id: `devto:${c.id_code ?? c.id ?? out.length}`,
+        author: username,
+        authorUrl: `https://dev.to/${username}`,
+        published: formatIso(c.created_at),
+        text,
+        depth: Math.min(depth, MAX_COMMENT_DEPTH),
+      });
+    }
+    if (c.children?.length) flattenDevComments(c.children, depth + 1, out);
+  }
+}
+
+async function fetchDevComments(articleId: string): Promise<NewsComment[]> {
+  if (!/^\d+$/.test(articleId)) return [];
+  const data = await fetchJson<DevComment[]>(`https://dev.to/api/comments?a_id=${articleId}`).catch(() => null);
+  if (!Array.isArray(data)) return [];
+  const out: NewsComment[] = [];
+  flattenDevComments(data, 0, out);
+  return out;
+}
+
+async function fetchComments(source: SourceKey, uid: string): Promise<NewsComment[]> {
+  // Best-effort: discussion must never take down the detail view.
+  try {
+    const prefix = `${source}:`;
+    if (!uid.startsWith(prefix)) return [];
+    const rest = uid.slice(prefix.length);
+    switch (source) {
+      case "hn":
+        return /^\d+$/.test(rest) ? await fetchHnComments(Number(rest)) : [];
+      case "lobsters":
+        return await fetchLobstersComments(rest);
+      case "devto":
+        return await fetchDevComments(rest);
+      default:
+        return [];
+    }
+  } catch {
+    return [];
+  }
+}
+
 async function fetchRelated(source: SourceKey, excludeId: string): Promise<NewsItem[]> {
   try {
     const list =
@@ -650,8 +788,11 @@ export async function GET(request: Request) {
     try {
       const item = await fetchSingleItem(source, itemParam);
       if (!item) return Response.json({ error: "Not found" }, { status: 404 });
-      const related = await fetchRelated(source, item.id);
-      return Response.json({ item, related });
+      const [related, comments] = await Promise.all([
+        fetchRelated(source, item.id),
+        fetchComments(source, itemParam),
+      ]);
+      return Response.json({ item, related, comments });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
       return Response.json({ error: message }, { status: 500 });

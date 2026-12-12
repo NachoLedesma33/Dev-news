@@ -31,6 +31,8 @@ SEARCH_TAGS = {
     "job": "job",
 }
 PAGE_SIZE = 30
+MAX_COMMENTS = 40
+MAX_COMMENT_DEPTH = 2
 STORY_CACHE: dict[int, dict] = {}
 CACHE_TTL_SECONDS = 120
 _cache_timestamp: float = 0.0
@@ -566,6 +568,158 @@ async def fetch_single_item(source: str, uid: str) -> dict | None:
     except (HTTPError, RuntimeError, TypeError, ValueError):
         return None
     return None
+
+
+# --- Slice 8: in-app discussion comments on the detail view (HN / Lobsters / DEV.to) ---
+
+
+def _format_epoch(epoch: int) -> str:
+    # Same shape as the NewsItem.published validator ("YYYY-MM-DD HH:MM UTC").
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+async def _fetch_hn_raw(client: httpx.AsyncClient, story_id: int) -> dict | None:
+    try:
+        resp = await client.get(f"{BASE_URL}/item/{story_id}.json")
+        resp.raise_for_status()
+        return resp.json()
+    except (HTTPError, json.JSONDecodeError, ValueError):
+        return None
+
+
+async def _fetch_hn_comments(root_id: int) -> list[dict]:
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        root = await _fetch_hn_raw(client, root_id)
+        if not root or not root.get("kids"):
+            return []
+        out: list[dict] = []
+
+        async def walk(ids: list[int], depth: int) -> None:
+            if depth > MAX_COMMENT_DEPTH or len(out) >= MAX_COMMENTS or not ids:
+                return
+            sem = asyncio.Semaphore(10)
+
+            async def one(sid: int) -> dict | None:
+                async with sem:
+                    return await _fetch_hn_raw(client, sid)
+
+            nodes = await asyncio.gather(*(one(i) for i in ids[: MAX_COMMENTS - len(out)]))
+            for node in nodes:
+                if len(out) >= MAX_COMMENTS:
+                    break
+                if (
+                    not node
+                    or node.get("type") != "comment"
+                    or node.get("deleted")
+                    or node.get("dead")
+                    or not node.get("text")
+                ):
+                    continue
+                text = _truncate(node.get("text"), 1000)
+                if not text:
+                    continue
+                author = node.get("by") or "unknown"
+                out.append(
+                    {
+                        "id": f"hn:{node.get('id')}",
+                        "author": author,
+                        "authorUrl": f"https://news.ycombinator.com/user?id={quote(author)}",
+                        "published": _format_epoch(node.get("time") or 0),
+                        "text": text,
+                        "depth": depth,
+                    }
+                )
+                if node.get("kids"):
+                    await walk(list(node["kids"]), depth + 1)
+
+        await walk(list(root["kids"]), 0)
+        return out
+
+
+async def _fetch_lobsters_comments(short_id: str) -> list[dict]:
+    try:
+        async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+            data = await _get_json(client, f"https://lobste.rs/s/{quote(short_id, safe='')}.json")
+    except Exception:  # noqa: BLE001 — comments are best-effort
+        return []
+    out: list[dict] = []
+    for c in data.get("comments") or []:
+        if len(out) >= MAX_COMMENTS:
+            break
+        if c.get("is_deleted") or c.get("is_moderated"):
+            continue
+        text = _truncate(c.get("comment_plain") or c.get("comment"), 1000)
+        if not text:
+            continue
+        user = c.get("commenting_user")
+        username = user.get("username") if isinstance(user, dict) else (user if isinstance(user, str) else None)
+        username = username or "unknown"
+        out.append(
+            {
+                "id": f"lobsters:{c.get('short_id') or len(out)}",
+                "author": username,
+                "authorUrl": f"https://lobste.rs/~{username}" if username != "unknown" else None,
+                "published": _format_epoch(_epoch_from_iso(c.get("created_at"))),
+                "text": text,
+                "depth": min(c.get("depth") or 0, MAX_COMMENT_DEPTH),
+            }
+        )
+    return out
+
+
+def _flatten_dev_comments(items: list, depth: int, out: list[dict]) -> None:
+    for c in items:
+        if len(out) >= MAX_COMMENTS:
+            return
+        text = _truncate(c.get("body_html") or c.get("body_markdown"), 1000)
+        username = (c.get("user") or {}).get("username") or "unknown"
+        if text:
+            out.append(
+                {
+                    "id": f"devto:{c.get('id_code') or c.get('id') or len(out)}",
+                    "author": username,
+                    "authorUrl": f"https://dev.to/{username}",
+                    "published": _format_epoch(_epoch_from_iso(c.get("created_at"))),
+                    "text": text,
+                    "depth": min(depth, MAX_COMMENT_DEPTH),
+                }
+            )
+        children = c.get("children")
+        if isinstance(children, list) and children:
+            _flatten_dev_comments(children, depth + 1, out)
+
+
+async def _fetch_dev_comments(article_id: str) -> list[dict]:
+    if not article_id.isdigit():
+        return []
+    try:
+        async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+            data = await _get_json(client, "https://dev.to/api/comments", {"a_id": article_id})
+    except Exception:  # noqa: BLE001 — comments are best-effort
+        return []
+    if not isinstance(data, list):
+        return []
+    out: list[dict] = []
+    _flatten_dev_comments(data, 0, out)
+    return out
+
+
+async def fetch_comments(source: str, uid: str) -> list[dict]:
+    """In-app discussion for the detail view. Best-effort: never raises."""
+    try:
+        prefix = f"{source}:"
+        if not uid.startswith(prefix):
+            return []
+        rest = uid[len(prefix) :]
+        if source == "hn":
+            return await _fetch_hn_comments(int(rest)) if rest.isdigit() else []
+        if source == "lobsters":
+            return await _fetch_lobsters_comments(rest)
+        if source == "devto":
+            return await _fetch_dev_comments(rest)
+        return []
+    except Exception:  # noqa: BLE001 — detail must still render without comments
+        return []
 
 
 async def fetch_related(source: str, exclude_id: str) -> list[dict]:

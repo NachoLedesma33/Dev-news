@@ -9,11 +9,12 @@ import { NewsCard } from "@/components/news-card";
 import { Button } from "@/components/ui/button";
 import { useBookmarks } from "@/hooks/use-bookmarks";
 import { cn, formatNumber, timeAgo } from "@/lib/utils";
-import { SOURCE_KEYS, SOURCE_LABELS, type NewsItem, type SourceKey } from "@/types/news";
+import { SOURCE_KEYS, SOURCE_LABELS, type NewsComment, type NewsItem, type SourceKey } from "@/types/news";
 
 interface DetailResponse {
   item: NewsItem;
   related: NewsItem[];
+  comments?: NewsComment[];
 }
 
 function parseSource(uid: string): SourceKey | null {
@@ -30,6 +31,7 @@ export default function ItemPage() {
 
   const [item, setItem] = useState<NewsItem | null>(null);
   const [related, setRelated] = useState<NewsItem[]>([]);
+  const [comments, setComments] = useState<NewsComment[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,12 +56,14 @@ export default function ItemPage() {
         if (res.status === 404) {
           setNotFound(true);
           setItem(null);
+          setComments([]);
           return;
         }
         if (!res.ok) throw new Error(`API error: ${res.status}`);
         const data = (await res.json()) as DetailResponse;
         setItem(data.item);
         setRelated(data.related ?? []);
+        setComments(data.comments ?? []);
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
@@ -242,6 +246,42 @@ export default function ItemPage() {
                 </Button>
               </div>
             </article>
+
+            {comments.length > 0 && (
+              <section className="mt-10" aria-label="Discussion comments">
+                <h2 className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Discussion{comments.length >= 40 ? " · first 40" : ""}
+                </h2>
+                <ul className="space-y-4">
+                  {comments.map((c) => (
+                    <li
+                      key={c.id}
+                      className="border-l border-border pl-4"
+                      style={c.depth > 0 ? { marginLeft: c.depth * 16 } : undefined}
+                    >
+                      <div className="text-sm">
+                        {c.authorUrl ? (
+                          <a
+                            href={c.authorUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium rounded-sm text-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                          >
+                            {c.author}
+                          </a>
+                        ) : (
+                          <span className="font-medium text-foreground">{c.author}</span>
+                        )}
+                        <span className="text-muted-foreground"> · {timeAgo(c.published)}</span>
+                      </div>
+                      <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">
+                        {c.text}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             {related.length > 0 && (
               <section className="mt-10">

@@ -34,3 +34,13 @@ export interface NewsItem {
   /** Cover image URL when the source provides one (DEV.to). */
   image?: string | null;
 }
+
+export interface NewsComment {
+  id: string;
+  author: string;
+  authorUrl: string | null;
+  /** Same format as NewsItem.published ("YYYY-MM-DD HH:MM UTC"). */
+  published: string;
+  text: string;
+  depth: number;
+}

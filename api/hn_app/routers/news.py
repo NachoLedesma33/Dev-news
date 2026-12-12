@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from hn_app.schemas.news import NewsItem
 from hn_app.services.hn_service import (
+    fetch_comments,
     fetch_devto,
     fetch_github_releases,
     fetch_lobsters,
@@ -76,7 +77,9 @@ async def list_news(
             detail_item = _to_item(raw_item, source)
             related_raw = await fetch_related(source, detail_item.id)
             related = [_to_item(r, source) for r in related_raw if r.get("id") and r.get("title")]
-            return {"item": detail_item, "related": related}
+            comments_raw = await fetch_comments(source, item_param)
+            comments = [c for c in comments_raw if c.get("id") and c.get("text")]
+            return {"item": detail_item, "related": related, "comments": comments}
         except Exception as exc:  # noqa: BLE001 — mirror Next route error envelope
             return JSONResponse(status_code=500, content={"error": str(exc)})
     # GitHub unauthenticated API is rate-limited (60/h/IP) and RSS changes slowly:
