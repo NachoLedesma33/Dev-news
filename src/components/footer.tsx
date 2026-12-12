@@ -9,7 +9,7 @@ export function Footer() {
         <p className="mx-auto mt-2 max-w-2xl">
           Developer news from Hacker News, Lobsters, DEV.to, GitHub Releases and RSS blogs — read articles and
           discussions in-app, filter by date, track what you have read, export saved stories, navigate with the
-          keyboard (press ?), and load more as you go.
+          keyboard (press ? for shortcuts, ⌘K for commands), and load more as you go.
         </p>
         <p className="mt-3 text-xs">
           Sources:{" "}

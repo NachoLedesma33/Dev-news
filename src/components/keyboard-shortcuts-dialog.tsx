@@ -13,7 +13,7 @@ export const KEYBOARD_SHORTCUTS: { keys: string; label: string }[] = [
   { keys: "u", label: "Toggle unread only" },
   { keys: "s", label: "Toggle saved stories" },
   { keys: "/", label: "Search stories" },
-  { keys: "⌘K / Ctrl K", label: "Search stories" },
+  { keys: "⌘K / Ctrl K", label: "Command palette" },
   { keys: "?", label: "Show this help" },
   { keys: "Esc", label: "Close help / clear search" },
 ];

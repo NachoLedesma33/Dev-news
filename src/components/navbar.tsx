@@ -14,9 +14,11 @@ interface NavbarProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
   bookmarkCount?: number;
+  /** When set (home), ⌘K/Ctrl+K toggles the command palette instead of focusing search. */
+  onOpenCommandPalette?: () => void;
 }
 
-export function Navbar({ showBookmarks, onToggleBookmarks, searchQuery, onSearchChange, bookmarkCount = 0 }: NavbarProps) {
+export function Navbar({ showBookmarks, onToggleBookmarks, searchQuery, onSearchChange, bookmarkCount = 0, onOpenCommandPalette }: NavbarProps) {
   const { theme, toggleTheme } = useTheme();
   const inputRef = useRef<HTMLInputElement>(null);
   const sw = 1.5;
@@ -25,8 +27,11 @@ export function Navbar({ showBookmarks, onToggleBookmarks, searchQuery, onSearch
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        inputRef.current?.focus();
-        inputRef.current?.select();
+        if (onOpenCommandPalette) onOpenCommandPalette();
+        else {
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }
       } else if (e.key === "Escape" && document.activeElement === inputRef.current && searchQuery) {
         onSearchChange("");
         inputRef.current?.blur();
@@ -34,7 +39,7 @@ export function Navbar({ showBookmarks, onToggleBookmarks, searchQuery, onSearch
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [searchQuery, onSearchChange]);
+  }, [searchQuery, onSearchChange, onOpenCommandPalette]);
 
   return (
     <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">

@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { CheckCheck, Download, Eye, EyeOff, Keyboard, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
+import { CommandPalette, type PaletteItem } from "@/components/command-palette";
 import { NewsCard } from "@/components/news-card";
 import { EntranceWrapper } from "@/components/entrance-wrapper";
 import { useBookmarks } from "@/hooks/use-bookmarks";
@@ -63,6 +64,14 @@ function publishedMs(published: string): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
+function focusStoryLink(id: string) {
+  requestAnimationFrame(() => {
+    const link = document.querySelector<HTMLAnchorElement>(`main a[href="/item/${encodeURIComponent(id)}"]`);
+    link?.focus({ preventScroll: true });
+    link?.scrollIntoView({ block: "nearest" });
+  });
+}
+
 function HomeContent() {
   const router = useRouter();
   const pathname = usePathname();
@@ -77,6 +86,7 @@ function HomeContent() {
   const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
@@ -263,14 +273,6 @@ function HomeContent() {
   // Keyboard navigation over the visible stories (j/k move a real DOM focus to
   // the card link, so Tab order, focus rings and Enter keep working natively).
   useEffect(() => {
-    function focusCard(id: string) {
-      requestAnimationFrame(() => {
-        const link = document.querySelector<HTMLAnchorElement>(`main a[href="/item/${encodeURIComponent(id)}"]`);
-        link?.focus({ preventScroll: true });
-        link?.scrollIntoView({ block: "nearest" });
-      });
-    }
-
     function move(delta: 1 | -1) {
       if (!filtered.length) return;
       const current = selectedId ? filtered.findIndex((n) => n.id === selectedId) : -1;
@@ -282,7 +284,7 @@ function HomeContent() {
           : Math.min(filtered.length - 1, Math.max(0, current + delta));
       const next = filtered[nextIndex];
       setSelectedId(next.id);
-      focusCard(next.id);
+      focusStoryLink(next.id);
     }
 
     function onKeyDown(e: KeyboardEvent) {
@@ -290,6 +292,13 @@ function HomeContent() {
         if (e.key === "Escape" || e.key === "?") {
           e.preventDefault();
           setShowShortcuts(false);
+        }
+        return;
+      }
+      if (showPalette) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setShowPalette(false);
         }
         return;
       }
@@ -349,7 +358,7 @@ function HomeContent() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [filtered, selectedId, showShortcuts, unreadOnly, showBookmarks, router, toggleBookmark, toggleRead, selectUnreadOnly, setBookmarksMode]);
+  }, [filtered, selectedId, showShortcuts, showPalette, unreadOnly, showBookmarks, router, toggleBookmark, toggleRead, selectUnreadOnly, setBookmarksMode]);
 
   const stats = useMemo(() => {
     const pool = filtered;
@@ -374,6 +383,83 @@ function HomeContent() {
 
   const [hero, ...rest] = filtered;
 
+  const paletteItems: PaletteItem[] = [
+    ...SOURCES.map(
+      (s): PaletteItem => ({
+        id: `source:${s.key}`,
+        label: SOURCE_LABELS[s.key],
+        section: "Source",
+        hint: !showBookmarks && source === s.key ? "Current" : undefined,
+        run: () => selectSource(s.key),
+      })
+    ),
+    ...(source === "hn" && !showBookmarks
+      ? FEEDS.map(
+          (f): PaletteItem => ({
+            id: `feed:${f.key}`,
+            label: f.label,
+            section: "HN feed",
+            hint: feed === f.key ? "Current" : undefined,
+            run: () => selectFeed(f.key),
+          })
+        )
+      : []),
+    ...SINCE_KEYS.map(
+      (s): PaletteItem => ({
+        id: `since:${s}`,
+        label: SINCE_LABELS[s],
+        section: "Published",
+        hint: since === s ? "Current" : undefined,
+        run: () => selectSince(s),
+      })
+    ),
+    {
+      id: "action:saved",
+      label: showBookmarks ? "Show all stories" : "Show saved stories",
+      section: "Actions",
+      hint: bookmarks.size ? `${bookmarks.size} saved` : undefined,
+      run: () => setBookmarksMode(!showBookmarks),
+    },
+    {
+      id: "action:unread",
+      label: unreadOnly ? "Show read and unread stories" : "Show unread only",
+      section: "Actions",
+      hint: unreadOnly ? "On" : undefined,
+      run: () => selectUnreadOnly(!unreadOnly),
+    },
+    {
+      id: "action:refresh",
+      label: "Refresh stories",
+      section: "Actions",
+      disabled: showBookmarks,
+      run: () => refetch(),
+    },
+    {
+      id: "action:mark-read",
+      label: "Mark shown read",
+      section: "Actions",
+      disabled: !filtered.length || allFilteredRead,
+      run: () => markAllRead(filtered.map((n) => n.id)),
+    },
+    {
+      id: "action:top",
+      label: "Go to top story",
+      section: "Actions",
+      disabled: !filtered.length,
+      run: () => {
+        setSelectedId(filtered[0].id);
+        focusStoryLink(filtered[0].id);
+      },
+    },
+    {
+      id: "action:shortcuts",
+      label: "Keyboard shortcuts",
+      section: "Actions",
+      hint: "?",
+      run: () => setShowShortcuts(true),
+    },
+  ];
+
   if (loading) {
     return (
       <div>
@@ -383,6 +469,7 @@ function HomeContent() {
           searchQuery={searchInput}
           onSearchChange={setSearchInput}
           bookmarkCount={bookmarks.size}
+          onOpenCommandPalette={() => setShowPalette((v) => !v)}
         />
         <main className="mx-auto max-w-6xl px-4 py-6">
           <div className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-4">
@@ -410,6 +497,7 @@ function HomeContent() {
         searchQuery={searchInput}
         onSearchChange={setSearchInput}
         bookmarkCount={bookmarks.size}
+        onOpenCommandPalette={() => setShowPalette((v) => !v)}
       />
 
       <main className="mx-auto max-w-6xl px-4 py-6">
@@ -734,6 +822,7 @@ function HomeContent() {
         )}
       </main>
       <KeyboardShortcutsDialog open={showShortcuts} onClose={() => setShowShortcuts(false)} />
+      <CommandPalette open={showPalette} items={paletteItems} onClose={() => setShowPalette(false)} />
     </div>
   );
 }
