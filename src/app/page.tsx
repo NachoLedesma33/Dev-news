@@ -2,8 +2,9 @@
 
 import { Suspense, useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { CheckCheck, Download, Eye, EyeOff, RefreshCw, Trash2, Upload } from "lucide-react";
+import { CheckCheck, Download, Eye, EyeOff, Keyboard, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Navbar } from "@/components/navbar";
+import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
 import { NewsCard } from "@/components/news-card";
 import { EntranceWrapper } from "@/components/entrance-wrapper";
 import { useBookmarks } from "@/hooks/use-bookmarks";
@@ -74,11 +75,13 @@ function HomeContent() {
   const [bookmarkSort, setBookmarkSort] = useState<BookmarkSortKey>(() => parseBookmarkSort(searchParams.get("bsort")));
   const [confirmClearSaved, setConfirmClearSaved] = useState(false);
   const [libraryMessage, setLibraryMessage] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark, clearBookmarks, importBookmarks } = useBookmarks();
-  const { readIds, markAllRead, clearRead } = useReadItems();
+  const { readIds, markAllRead, clearRead, toggleRead } = useReadItems();
   // Server (Algolia) does the search for live feeds; bookmarks are filtered locally from snapshots.
   const { items, loading, refreshing, error, updatedAt, refetch, hasMore, loadingMore, loadMoreError, loadMore } = useNews(feed, searchQuery, !showBookmarks, source, since);
 
@@ -239,6 +242,97 @@ function HomeContent() {
   const unreadInPool = useMemo(() => localPool.filter((n) => !readIds.has(n.id)).length, [localPool, readIds]);
   const caughtUp = unreadOnly && localPool.length > 0 && filtered.length === 0;
   const allFilteredRead = filtered.length > 0 && filtered.every((n) => readIds.has(n.id));
+
+  // Keyboard navigation over the visible stories (j/k move a real DOM focus to
+  // the card link, so Tab order, focus rings and Enter keep working natively).
+  useEffect(() => {
+    function focusCard(id: string) {
+      requestAnimationFrame(() => {
+        const link = document.querySelector<HTMLAnchorElement>(`main a[href="/item/${encodeURIComponent(id)}"]`);
+        link?.focus({ preventScroll: true });
+        link?.scrollIntoView({ block: "nearest" });
+      });
+    }
+
+    function move(delta: 1 | -1) {
+      if (!filtered.length) return;
+      const current = selectedId ? filtered.findIndex((n) => n.id === selectedId) : -1;
+      const nextIndex =
+        current === -1
+          ? delta > 0
+            ? 0
+            : filtered.length - 1
+          : Math.min(filtered.length - 1, Math.max(0, current + delta));
+      const next = filtered[nextIndex];
+      setSelectedId(next.id);
+      focusCard(next.id);
+    }
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (showShortcuts) {
+        if (e.key === "Escape" || e.key === "?") {
+          e.preventDefault();
+          setShowShortcuts(false);
+        }
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const typing =
+        !!target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+      if (typing) return;
+
+      const selected = selectedId ? filtered.find((n) => n.id === selectedId) : undefined;
+      switch (e.key) {
+        case "j":
+        case "ArrowDown":
+          e.preventDefault();
+          move(1);
+          break;
+        case "k":
+        case "ArrowUp":
+          e.preventDefault();
+          move(-1);
+          break;
+        case "Enter": {
+          // Native Enter already activates a focused link/button — only handle bare-page Enter.
+          const active = document.activeElement;
+          if (selected && !(active instanceof HTMLAnchorElement) && !(active instanceof HTMLButtonElement)) {
+            e.preventDefault();
+            router.push(`/item/${encodeURIComponent(selected.id)}`);
+          }
+          break;
+        }
+        case "o":
+          if (selected?.url) window.open(selected.url, "_blank", "noopener,noreferrer");
+          break;
+        case "b":
+          if (selected) toggleBookmark(selected.id, selected);
+          break;
+        case "r":
+          if (selected) toggleRead(selected.id);
+          break;
+        case "u":
+          selectUnreadOnly(!unreadOnly);
+          break;
+        case "s":
+          setBookmarksMode(!showBookmarks);
+          break;
+        case "/":
+          e.preventDefault();
+          document.querySelector<HTMLInputElement>('input[name="q"]')?.focus();
+          break;
+        case "?":
+          e.preventDefault();
+          setShowShortcuts(true);
+          break;
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [filtered, selectedId, showShortcuts, unreadOnly, showBookmarks, router, toggleBookmark, toggleRead, selectUnreadOnly, setBookmarksMode]);
 
   const stats = useMemo(() => {
     const pool = filtered;
@@ -482,6 +576,18 @@ function HomeContent() {
               <RefreshCw className={cn("size-4", refreshing && "animate-spin")} aria-hidden="true" />
               Refresh
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-10 gap-1.5"
+              onClick={() => setShowShortcuts(true)}
+              aria-haspopup="dialog"
+              aria-label="Show keyboard shortcuts"
+            >
+              <Keyboard className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Shortcuts</span>
+              <kbd className="hidden rounded border bg-muted px-1 font-mono text-[10px] sm:inline" aria-hidden="true">?</kbd>
+            </Button>
           </div>
         </div>
 
@@ -541,7 +647,7 @@ function HomeContent() {
                   <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     {heroLabel}
                   </h2>
-                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} onToggleBookmark={toggleBookmark} />
+                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} selected={hero.id === selectedId} onToggleBookmark={toggleBookmark} />
                 </div>
                 <aside className="lg:col-span-1 space-y-4">
                   <div className="rounded-none border border-dashed-grid p-4">
@@ -579,7 +685,7 @@ function HomeContent() {
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {rest.map((item) => (
-                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} onToggleBookmark={toggleBookmark} />
+                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} selected={item.id === selectedId} onToggleBookmark={toggleBookmark} />
                 ))}
               </div>
             </EntranceWrapper>
@@ -604,6 +710,7 @@ function HomeContent() {
           </>
         )}
       </main>
+      <KeyboardShortcutsDialog open={showShortcuts} onClose={() => setShowShortcuts(false)} />
     </div>
   );
 }

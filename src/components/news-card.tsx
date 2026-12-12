@@ -37,6 +37,7 @@ interface NewsCardProps {
   variant?: "compact" | "hero";
   bookmarked: boolean;
   read?: boolean;
+  selected?: boolean;
   onToggleBookmark: Toggle;
 }
 
@@ -89,9 +90,9 @@ function AuthorByline({ item }: { item: NewsItem }) {
   );
 }
 
-function HeroCard({ item, bookmarked, read = false, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; read?: boolean; onToggleBookmark: Toggle }) {
+function HeroCard({ item, bookmarked, read = false, selected = false, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; read?: boolean; selected?: boolean; onToggleBookmark: Toggle }) {
   return (
-    <Card className={cn("relative h-full overflow-hidden border-0 bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-950/20 dark:to-amber-950/20 transition-[box-shadow] hover:shadow-md", read && "opacity-75", cardFocusRing)}>
+    <Card data-selected={selected || undefined} className={cn("relative h-full overflow-hidden border-0 bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-950/20 dark:to-amber-950/20 transition-[box-shadow] hover:shadow-md", read && "opacity-75", selected && "ring-2 ring-orange-500 ring-offset-1", cardFocusRing)}>
       <CardContent className="min-w-0 p-6 md:p-8">
         <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <span className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-100/60 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">
@@ -160,9 +161,9 @@ function HeroCard({ item, bookmarked, read = false, onToggleBookmark }: { item: 
   );
 }
 
-function CompactCard({ item, bookmarked, read = false, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; read?: boolean; onToggleBookmark: Toggle }) {
+function CompactCard({ item, bookmarked, read = false, selected = false, onToggleBookmark }: { item: NewsItem; bookmarked: boolean; read?: boolean; selected?: boolean; onToggleBookmark: Toggle }) {
   return (
-    <Card className={cn("group relative h-full min-w-0 transition-[box-shadow,border-color] hover:shadow-md hover:border-orange-200 dark:hover:border-orange-800", read && "opacity-75 hover:opacity-100", cardFocusRing)}>
+    <Card data-selected={selected || undefined} className={cn("group relative h-full min-w-0 transition-[box-shadow,border-color] hover:shadow-md hover:border-orange-200 dark:hover:border-orange-800", read && "opacity-75 hover:opacity-100", selected && "ring-2 ring-orange-500 ring-offset-1", cardFocusRing)}>
       <CardContent className="flex h-full min-w-0 flex-col p-4">
         <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           {item.points !== 0 && (
@@ -235,10 +236,10 @@ function CompactCard({ item, bookmarked, read = false, onToggleBookmark }: { ite
   );
 }
 
-const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, read = false, onToggleBookmark }: NewsCardProps) {
+const NewsCard = memo(function NewsCard({ item, variant = "compact", bookmarked, read = false, selected = false, onToggleBookmark }: NewsCardProps) {
   return variant === "hero"
-    ? <HeroCard item={item} bookmarked={bookmarked} read={read} onToggleBookmark={onToggleBookmark} />
-    : <CompactCard item={item} bookmarked={bookmarked} read={read} onToggleBookmark={onToggleBookmark} />;
+    ? <HeroCard item={item} bookmarked={bookmarked} read={read} selected={selected} onToggleBookmark={onToggleBookmark} />
+    : <CompactCard item={item} bookmarked={bookmarked} read={read} selected={selected} onToggleBookmark={onToggleBookmark} />;
 });
 
 export { NewsCard };
