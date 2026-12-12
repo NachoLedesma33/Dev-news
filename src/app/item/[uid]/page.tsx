@@ -80,7 +80,7 @@ export default function ItemPage() {
 
   // Opening a story marks it read; the toggle below can undo it.
   useEffect(() => {
-    if (item) markRead(item.id);
+    if (item) markRead(item.id, item);
   }, [item, markRead]);
 
   useEffect(() => {
@@ -261,7 +261,7 @@ export default function ItemPage() {
                 <Button
                   variant="outline"
                   className="h-11 gap-2 sm:h-10"
-                  onClick={() => toggleRead(item.id)}
+                  onClick={() => toggleRead(item.id, item)}
                   aria-pressed={read}
                 >
                   {read ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}

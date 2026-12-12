@@ -2,7 +2,8 @@
 
 import { Suspense, useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { CheckCheck, Download, Eye, EyeOff, Keyboard, RefreshCw, Trash2, Upload } from "lucide-react";
+import Link from "next/link";
+import { CheckCheck, Download, Eye, EyeOff, Keyboard, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
 import { CommandPalette, type PaletteItem } from "@/components/command-palette";
@@ -92,7 +93,7 @@ function HomeContent() {
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark, clearBookmarks, importBookmarks } = useBookmarks();
-  const { readIds, markAllRead, clearRead, toggleRead } = useReadItems();
+  const { readIds, markAllRead, clearRead, toggleRead, continueItems, removeContinueItem, clearContinueItems } = useReadItems();
   // Server (Algolia) does the search for live feeds; bookmarks are filtered locally from snapshots.
   const { items, loading, refreshing, error, updatedAt, refetch, hasMore, loadingMore, loadMoreError, loadMore } = useNews(feed, searchQuery, !showBookmarks, source, since);
 
@@ -337,7 +338,7 @@ function HomeContent() {
           if (selected) toggleBookmark(selected.id, selected);
           break;
         case "r":
-          if (selected) toggleRead(selected.id);
+          if (selected) toggleRead(selected.id, selected);
           break;
         case "u":
           selectUnreadOnly(!unreadOnly);
@@ -439,7 +440,7 @@ function HomeContent() {
       label: "Mark shown read",
       section: "Actions",
       disabled: !filtered.length || allFilteredRead,
-      run: () => markAllRead(filtered.map((n) => n.id)),
+      run: () => markAllRead(filtered),
     },
     {
       id: "action:top",
@@ -576,7 +577,7 @@ function HomeContent() {
               variant="outline"
               size="sm"
               className="h-9 gap-1.5 rounded-full"
-              onClick={() => markAllRead(filtered.map((n) => n.id))}
+              onClick={() => markAllRead(filtered)}
               disabled={!filtered.length || allFilteredRead}
             >
               <CheckCheck className="size-4" aria-hidden="true" />
@@ -746,6 +747,49 @@ function HomeContent() {
           )
         ) : (
           <>
+            {!showBookmarks && !unreadOnly && !searchQuery.trim() && continueItems.length > 0 && (
+              <section aria-label="Continue reading" className="mb-8">
+                <div className="mb-3 flex items-center gap-3">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Continue reading</h2>
+                  <button
+                    type="button"
+                    onClick={clearContinueItems}
+                    className="rounded-sm text-xs font-medium text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
+                  {continueItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="relative w-64 shrink-0 snap-start border bg-card p-3 transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-orange-500/70"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => removeContinueItem(item.id)}
+                        aria-label={`Remove ${item.title} from continue reading`}
+                        className="absolute right-1 top-1 z-10 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                      <Link
+                        href={`/item/${encodeURIComponent(item.id)}`}
+                        className="block rounded-sm after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+                      >
+                        <span className="mb-1 block line-clamp-2 min-h-10 pr-6 text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
+                          {item.title}
+                        </span>
+                      </Link>
+                      <span className="block text-xs text-muted-foreground">
+                        {SOURCE_LABELS[item.source]} · {timeAgo(item.published)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {hero && (
               <EntranceWrapper as="section" className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-4">
                 <div className="lg:col-span-3">
