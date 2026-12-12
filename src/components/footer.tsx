@@ -8,7 +8,8 @@ export function Footer() {
         <p className="font-semibold text-foreground">Dev-News</p>
         <p className="mx-auto mt-2 max-w-2xl">
           Developer news from Hacker News, Lobsters, DEV.to, GitHub Releases and RSS blogs — read articles and
-          discussions in-app, filter by date, track what you have read, continue where you left off, share and export saved
+          discussions in-app, filter by date, track what you have read, spot what&apos;s new since your last visit, continue
+          where you left off, share and export saved
           stories, navigate with the
           keyboard (press ? for shortcuts, ⌘K for commands), jump between stories while reading with ← →, resize
           reading text, and load more as you go.

@@ -66,6 +66,22 @@ function publishedMs(published: string): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
+// "New since your last visit": the previous home session's watermark. Stories
+// published after it get a New badge; the watermark then advances to now.
+const LAST_VISIT_KEY = "devnews-last-visit-v1";
+
+function loadLastVisit(): number | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(LAST_VISIT_KEY);
+    if (!raw) return null;
+    const ms = Number(raw);
+    return Number.isFinite(ms) && ms >= 0 ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
 function focusStoryLink(id: string) {
   requestAnimationFrame(() => {
     const link = document.querySelector<HTMLAnchorElement>(`main a[href="/item/${encodeURIComponent(id)}"]`);
@@ -91,6 +107,8 @@ function HomeContent() {
   const [showPalette, setShowPalette] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+  const [visitWatermark] = useState<number | null>(loadLastVisit);
+  const visitWatermarkSavedRef = useRef(false);
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") ?? "");
   const searchQuery = useDebounce(searchInput, 300);
   const { bookmarks, bookmarkItems, toggleBookmark, clearBookmarks, importBookmarks } = useBookmarks();
@@ -115,6 +133,18 @@ function HomeContent() {
   useEffect(() => {
     syncUrl({ q: searchQuery.trim() ? searchQuery.trim() : null });
   }, [searchQuery, syncUrl]);
+
+  // Advance the last-visit watermark once per session (badges keep comparing
+  // against the value captured at mount, including later paginated items).
+  useEffect(() => {
+    if (visitWatermarkSavedRef.current) return;
+    visitWatermarkSavedRef.current = true;
+    try {
+      localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
+    } catch {
+      // Storage unavailable — badges just stay off.
+    }
+  }, []);
 
   const setBookmarksMode = useCallback((value: boolean) => {
     setShowBookmarks(value);
@@ -269,6 +299,10 @@ function HomeContent() {
     [localPool, unreadOnly, readIds]
   );
   const unreadInPool = useMemo(() => localPool.filter((n) => !readIds.has(n.id)).length, [localPool, readIds]);
+  const newIds = useMemo(() => {
+    if (visitWatermark === null) return new Set<string>();
+    return new Set(localPool.filter((n) => publishedMs(n.published) > visitWatermark).map((n) => n.id));
+  }, [localPool, visitWatermark]);
   const caughtUp = unreadOnly && localPool.length > 0 && filtered.length === 0;
   const allFilteredRead = filtered.length > 0 && filtered.every((n) => readIds.has(n.id));
 
@@ -802,7 +836,7 @@ function HomeContent() {
                   <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     {heroLabel}
                   </h2>
-                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} selected={hero.id === selectedId} onToggleBookmark={toggleBookmark} onOpenStory={() => storeStoryQueue(filtered)} />
+                  <NewsCard item={hero} variant="hero" bookmarked={bookmarks.has(hero.id)} read={readIds.has(hero.id)} isNew={!showBookmarks && newIds.has(hero.id)} selected={hero.id === selectedId} onToggleBookmark={toggleBookmark} onOpenStory={() => storeStoryQueue(filtered)} />
                 </div>
                 <aside className="lg:col-span-1 space-y-4">
                   <div className="rounded-none border border-dashed-grid p-4">
@@ -840,7 +874,7 @@ function HomeContent() {
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {rest.map((item) => (
-                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} selected={item.id === selectedId} onToggleBookmark={toggleBookmark} onOpenStory={() => storeStoryQueue(filtered)} />
+                  <NewsCard key={item.id} item={item} bookmarked={bookmarks.has(item.id)} read={readIds.has(item.id)} isNew={!showBookmarks && newIds.has(item.id)} selected={item.id === selectedId} onToggleBookmark={toggleBookmark} onOpenStory={() => storeStoryQueue(filtered)} />
                 ))}
               </div>
             </EntranceWrapper>
