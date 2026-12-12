@@ -2,7 +2,7 @@
 
 Tres versiones listas para copiar y pegar. Mi recomendación: **Versión 1** (historia + producto) para alcance general; **Versión 2** si tu audiencia es más técnica; **Versión 3** si querés algo corto y directo.
 
-Tips rápidos: publicá con una captura o un video corto de 20–30s mostrando el scroll, la paleta `⌘K` y el detalle de una historia. El link a la app suele rendir mejor en el primer comentario.
+Tips rápidos: publicá con una captura o un video corto de 20–30s mostrando el scroll, la paleta `⌘K` y el detalle de una historia. El link a la app suele rendir mejor en el primer comentario. Sobre emojis: la V1 los mantiene moderados (uno por sección, ayudan a escanear en el feed); la V2 va sin emojis a propósito —en audiencia técnica suman credibilidad—; la V3 conserva solo el del hook y el de cierre.
 
 ---
 
@@ -47,7 +47,7 @@ Código abierto: https://github.com/NachoLedesma33/Dev-news
 
 ## Versión 2 — Técnica / builder
 
-Construí un lector multi-fuente con doble backend (TypeScript + Python/FastAPI)… y manteniendo paridad total entre ambos. ⚙️
+Construí un lector multi-fuente con doble backend (TypeScript + Python/FastAPI)… y manteniendo paridad total entre ambos.
 
 Dev-News unifica Hacker News, Lobsters, DEV.to, GitHub Releases y 12 RSS en una sola API.
 
@@ -57,19 +57,19 @@ El desafío de arquitectura interesante: en desarrollo responde una ruta de Next
 
 Algunas decisiones que me dejaron buenas lecciones:
 
-🔌 **Un adapter por fuente, IDs namespaced**
+**Un adapter por fuente, IDs namespaced**
 `hn:<n>`, `lobsters:<id>`, `devto:<id>`, `github:<repo>@<tag>`, `rss:<host>:<hash>`. Los scores de cada comunidad nunca se mezclan (en la timeline mixta se ordena por fecha y se omiten promedios sin sentido).
 
-⚡ **Paginación y detalle reales, no decorativos**
+**Paginación y detalle reales, no decorativos**
 Cada fuente pagina a su manera (ventanas en Algolia/Firebase, `page` en DEV.to/GitHub, slicing en RSS). El detalle resuelve en profundidad: busca el release exacto entre páginas, escanea feeds completos, limpia HTML en servidor y trae comentarios con fetch dedicado por fuente (árbol de HN con tope de profundidad, flatten de DEV.to, etcétera).
 
-⏱️ **Caché con criterio por fuente**
+**Caché con criterio por fuente**
 120s en general, 30 minutos en GitHub/RSS. Y el service worker de la PWA deja `/api/news` **network-only**: cachear datos vivos es mostrar noticias viejas con cara de nuevas.
 
-💾 **Local-first sin backend de usuarios**
+**Local-first sin backend de usuarios**
 Bookmarks con snapshots, leídas, ocultas, tags y preferencias viven en `localStorage` con sync entre tabs. La app funciona como single-player total: cero cuentas, cero base de datos.
 
-📦 **25 slices, cada una desplegada y verificada en vivo**
+**25 slices, cada una desplegada y verificada en vivo**
 Nada de “big bang release”: cada slice (desde el orden real de HN hasta tags en guardadas y la PWA) se probó en el navegador contra producción antes de seguir.
 
 Stack: Next.js 15 · React 19 · TypeScript · Tailwind v4 · FastAPI/Python · Vercel.

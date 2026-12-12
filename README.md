@@ -1,8 +1,28 @@
 # Dev-News
 
-Lector de noticias para desarrolladores: **Next.js 15** (App Router) + **Tailwind CSS v4**, instalable como PWA.
+**Tu mañana dev, en un solo feed.** 📬
 
-**Producción:** https://dev-news-taupe.vercel.app
+Un lector diario para desarrolladores que unifica Hacker News, Lobsters, DEV.to, GitHub Releases y los blogs técnicos que ya leés — en una sola interfaz rápida, con lectura y discusión in-app, organización personal y cero cuentas.
+
+**Abrir la app → https://dev-news-taupe.vercel.app** · Instalable como PWA en escritorio y móvil.
+
+## El problema
+
+Estar al día como dev implica abrir cinco sitios todas las mañanas, cada uno con su interfaz, su algoritmo y su ruido. Las historias que guardaste ayer rotan y desaparecen del feed, no sabés qué ya leíste, qué es nuevo desde tu última visita ni dónde quedó esa discusión interesante.
+
+## La solución
+
+Dev-News junta las fuentes en un solo lugar y te deja **leer, guardar, organizar y retomar** sin saltar de pestaña en pestaña: cada historia abre en un detalle interno con el artículo y los comentarios, y todo tu sistema personal (guardadas, tags, leídas, ocultas) vive en tu navegador.
+
+## Valor agregado
+
+- 📰 **Todo junto, sin ruido cruzado.** Cinco fuentes reales con búsqueda, filtros de fecha y paginación por fuente, más una timeline **All sources** ordenada por fecha donde los scores de cada comunidad nunca se mezclan.
+- 📖 **Lectura sin salir de la app.** Cuerpo limpio, discusión completa (HN, Lobsters, DEV.to), relacionadas y navegación anterior/siguiente con el teclado.
+- 🗂️ **Tu biblioteca, tuya.** Guardadas con snapshots que no rotan, tags, leídas, ocultas restaurables, “seguí leyendo” y marcador **New** desde tu última visita. Sin registro, sin base de datos: tus datos quedan en tu dispositivo y se pueden exportar en JSON cuando quieras.
+- ⌨️ **Pensada para power-users.** Paleta de comandos con `⌘K`, navegación completa por teclado (`j`/`k`, `b`, `r`, `h`, `y`, `?`…), compartir en un clic y preferencias de lectura (tamaño y serif).
+- 📲 **PWA instalable y offline-aware.** Se instala como app; las navegaciones tienen fallback cacheado y página offline, mientras los datos siempre vienen frescos de red.
+
+**Para quién:** desarrolladores que siguen el ecosistema (frameworks, lenguajes, herramientas) y quieren una rutina de lectura diaria rápida, ordenada y sin algoritmos opacos de por medio.
 
 ## Fuentes
 
