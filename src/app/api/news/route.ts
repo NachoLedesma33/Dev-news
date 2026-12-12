@@ -378,6 +378,9 @@ const GITHUB_REPOS = [
   "astral-sh/uv",
   "rust-lang/rust",
   "tailwindlabs/tailwindcss",
+  "denoland/deno",
+  "oven-sh/bun",
+  "astral-sh/ruff",
 ] as const;
 
 function mapGithubRelease(repo: string, release: GithubRelease, detail = false): NewsItem {
@@ -453,6 +456,12 @@ const RSS_FEEDS: RssFeedDef[] = [
   { name: "Cloudflare Blog", url: "https://blog.cloudflare.com/rss/" },
   { name: "OpenAI", url: "https://openai.com/news/rss.xml" },
   { name: "GitHub Changelog", url: "https://github.blog/changelog/feed/" },
+  { name: "Smashing Magazine", url: "https://www.smashingmagazine.com/feed/" },
+  { name: "Ars Technica", url: "https://arstechnica.com/feed/" },
+  { name: "CSS-Tricks", url: "https://css-tricks.com/feed/" },
+  { name: "Real Python", url: "https://realpython.com/atom.xml" },
+  { name: "Kubernetes Blog", url: "https://kubernetes.io/feed.xml" },
+  { name: "Docker Blog", url: "https://www.docker.com/blog/feed/" },
 ];
 
 function xmlTagText(block: string, names: string[]): string | null {
@@ -480,6 +489,19 @@ function hashId(raw: string): string {
   return hash.toString(36);
 }
 
+function xmlImage(block: string): string | null {
+  const media = block.match(/<media:(?:content|thumbnail)[^>]*\burl="([^"]+)"/i);
+  if (media?.[1]) return media[1];
+  for (const enc of block.matchAll(/<enclosure\b[^>]*>/gi)) {
+    const tag = enc[0];
+    if (!/\btype="(?:image\/)[^"]*"/i.test(tag)) continue;
+    const url = tag.match(/\burl="([^"]+)"/i)?.[1];
+    if (url) return url;
+  }
+  const img = block.match(/<img[^>]*\bsrc="([^"]+)"/i);
+  return img?.[1] ?? null;
+}
+
 function parseFeedXml(xml: string, feedName: string): NewsItem[] {
   const blocks = xml.match(/<(item|entry)[\s>][\s\S]*?<\/\1>/gi) ?? [];
   const items: NewsItem[] = [];
@@ -490,6 +512,8 @@ function parseFeedXml(xml: string, feedName: string): NewsItem[] {
     const dateRaw = xmlTagText(block, ["pubDate", "published", "updated", "dc:date"]);
     const guid = xmlTagText(block, ["guid", "id"]) ?? link;
     const description = xmlTagText(block, ["description", "summary", "content:encoded"]);
+    const imageRaw = xmlImage(block);
+    const image = imageRaw && /^https?:\/\//i.test(imageRaw) ? imageRaw : null;
     const host = domainOf(link) ?? "rss";
     items.push({
       id: `rss:${host}:${hashId(`${link}|${guid}`)}`,
@@ -503,6 +527,7 @@ function parseFeedXml(xml: string, feedName: string): NewsItem[] {
       text: description ? truncateText(description, 400) : null,
       comments: 0,
       domain: host,
+      ...(image ? { image } : {}),
     });
   }
   return items;

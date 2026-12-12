@@ -164,6 +164,9 @@ GITHUB_REPOS = [
     "astral-sh/uv",
     "rust-lang/rust",
     "tailwindlabs/tailwindcss",
+    "denoland/deno",
+    "oven-sh/bun",
+    "astral-sh/ruff",
 ]
 RSS_FEEDS = [
     ("Rust Blog", "https://blog.rust-lang.org/feed.xml"),
@@ -172,6 +175,12 @@ RSS_FEEDS = [
     ("Cloudflare Blog", "https://blog.cloudflare.com/rss/"),
     ("OpenAI", "https://openai.com/news/rss.xml"),
     ("GitHub Changelog", "https://github.blog/changelog/feed/"),
+    ("Smashing Magazine", "https://www.smashingmagazine.com/feed/"),
+    ("Ars Technica", "https://arstechnica.com/feed/"),
+    ("CSS-Tricks", "https://css-tricks.com/feed/"),
+    ("Real Python", "https://realpython.com/atom.xml"),
+    ("Kubernetes Blog", "https://kubernetes.io/feed.xml"),
+    ("Docker Blog", "https://www.docker.com/blog/feed/"),
 ]
 _PRERELEASE_TAG_RE = re.compile(r"-(alpha|beta|rc|canary|nightly|dev|pre)(\.|$)", re.IGNORECASE)
 
@@ -408,6 +417,21 @@ def _epoch_from_date_string(value: str | None) -> int:
         return _epoch_from_iso(value)
 
 
+def _xml_image(block: str) -> str | None:
+    m = re.search(r'<media:(?:content|thumbnail)[^>]*\burl="([^"]+)"', block, re.IGNORECASE)
+    if m:
+        return m.group(1)
+    for enc in re.finditer(r"<enclosure\b[^>]*>", block, re.IGNORECASE):
+        tag = enc.group(0)
+        if not re.search(r'\btype="image/[^"]*"', tag, re.IGNORECASE):
+            continue
+        url = re.search(r'\burl="([^"]+)"', tag, re.IGNORECASE)
+        if url:
+            return url.group(1)
+    m = re.search(r'<img[^>]*\bsrc="([^"]+)"', block, re.IGNORECASE)
+    return m.group(1) if m else None
+
+
 def _parse_feed_xml(xml: str, feed_name: str) -> list[dict]:
     items: list[dict] = []
     for m in re.finditer(r"<(item|entry)[\s>].*?</\1>", xml, re.IGNORECASE | re.DOTALL):
@@ -417,6 +441,8 @@ def _parse_feed_xml(xml: str, feed_name: str) -> list[dict]:
         if not title or not link:
             continue
         guid = _xml_tag_text(block, ["guid", "id"]) or link
+        image_raw = _xml_image(block)
+        image = image_raw if image_raw and re.match(r"https?://", image_raw, re.IGNORECASE) else None
         host = urlparse(link).hostname or "rss"
         if host.startswith("www."):
             host = host[4:]
@@ -434,6 +460,7 @@ def _parse_feed_xml(xml: str, feed_name: str) -> list[dict]:
                 "text": _truncate(_xml_tag_text(block, ["description", "summary", "content:encoded"]), 400),
                 "comments": 0,
                 "discussUrl": None,
+                "image": image,
             }
         )
     return items
