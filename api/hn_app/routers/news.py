@@ -2,13 +2,16 @@ import time
 from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Query
+from fastapi.responses import JSONResponse
 
 from hn_app.schemas.news import NewsItem
 from hn_app.services.hn_service import (
     fetch_devto,
     fetch_github_releases,
     fetch_lobsters,
+    fetch_related,
     fetch_rss,
+    fetch_single_item,
     get_top_stories,
     search_stories,
 )
@@ -50,13 +53,30 @@ _CACHE: dict[str, tuple[float, list[dict]]] = {}
 router = APIRouter(prefix="/api", tags=["news"])
 
 
-@router.get("/news", response_model=list[NewsItem])
+# No response_model: this endpoint returns either list[NewsItem] or the
+# detail envelope {"item": NewsItem, "related": list[NewsItem]} (?item=).
+@router.get("/news")
 async def list_news(
     feed: str = Query(default="top", pattern="^(top|new|best|ask|show|job)$"),
     q: str = Query(default=""),
     source: str = Query(default="hn", pattern="^(hn|lobsters|devto|github|rss)$"),
+    item: str = Query(default=""),
 ):
     query = q.strip()
+    item_param = item.strip()
+
+    # Detail view: ?item=<namespaced uid> -> { item, related } (404 when unresolvable).
+    if item_param:
+        try:
+            raw_item = await fetch_single_item(source, item_param)
+            if not raw_item:
+                return JSONResponse(status_code=404, content={"error": "Not found"})
+            detail_item = _to_item(raw_item, source)
+            related_raw = await fetch_related(source, detail_item.id)
+            related = [_to_item(r, source) for r in related_raw if r.get("id") and r.get("title")]
+            return {"item": detail_item, "related": related}
+        except Exception as exc:  # noqa: BLE001 — mirror Next route error envelope
+            return JSONResponse(status_code=500, content={"error": str(exc)})
     # GitHub unauthenticated API is rate-limited (60/h/IP) and RSS changes slowly:
     # cache non-HN sources at the router (HN has its own story cache in the service).
     ttls = {"github": 1800, "rss": 1800}

@@ -1,0 +1,268 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { ArrowLeft, ArrowUp, Bookmark, Clock, ExternalLink, MessageSquare } from "lucide-react";
+import { Navbar } from "@/components/navbar";
+import { NewsCard } from "@/components/news-card";
+import { Button } from "@/components/ui/button";
+import { useBookmarks } from "@/hooks/use-bookmarks";
+import { cn, formatNumber, timeAgo } from "@/lib/utils";
+import { SOURCE_KEYS, SOURCE_LABELS, type NewsItem, type SourceKey } from "@/types/news";
+
+interface DetailResponse {
+  item: NewsItem;
+  related: NewsItem[];
+}
+
+function parseSource(uid: string): SourceKey | null {
+  const prefix = uid.split(":")[0];
+  return SOURCE_KEYS.includes(prefix as SourceKey) ? (prefix as SourceKey) : null;
+}
+
+export default function ItemPage() {
+  const params = useParams();
+  const router = useRouter();
+  const rawUid = params.uid;
+  const uid = decodeURIComponent(Array.isArray(rawUid) ? (rawUid[0] ?? "") : (rawUid ?? ""));
+  const source = parseSource(uid);
+
+  const [item, setItem] = useState<NewsItem | null>(null);
+  const [related, setRelated] = useState<NewsItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [search, setSearch] = useState("");
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { bookmarks, toggleBookmark } = useBookmarks();
+
+  useEffect(() => {
+    if (!source) {
+      setNotFound(true);
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    setNotFound(false);
+
+    fetch(`/api/news?source=${source}&item=${encodeURIComponent(uid)}`, { signal: controller.signal })
+      .then(async (res) => {
+        if (res.status === 404) {
+          setNotFound(true);
+          setItem(null);
+          return;
+        }
+        if (!res.ok) throw new Error(`API error: ${res.status}`);
+        const data = (await res.json()) as DetailResponse;
+        setItem(data.item);
+        setRelated(data.related ?? []);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setError(err instanceof Error ? err.message : "Failed to load story");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [uid, source, reloadKey]);
+
+  useEffect(() => {
+    document.title = item ? `${item.title} · Dev News` : "Dev News";
+    return () => {
+      document.title = "Dev-News";
+    };
+  }, [item]);
+
+  // Navbar search on the detail page navigates home with ?q= after a typing pause.
+  function onSearchChange(value: string) {
+    setSearch(value);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    const q = value.trim();
+    if (!q) return;
+    searchTimer.current = setTimeout(() => {
+      router.push(`/?q=${encodeURIComponent(q)}`);
+    }, 800);
+  }
+
+  const backHref = source && source !== "hn" ? `/?source=${source}` : "/";
+  const bookmarked = item ? bookmarks.has(item.id) : false;
+
+  return (
+    <div>
+      <Navbar
+        showBookmarks={false}
+        onToggleBookmarks={() => router.push("/?bookmarks=1")}
+        searchQuery={search}
+        onSearchChange={onSearchChange}
+        bookmarkCount={bookmarks.size}
+      />
+
+      <main className="mx-auto max-w-3xl px-4 py-6">
+        <Link
+          href={backHref}
+          className="inline-flex items-center gap-1.5 rounded-sm text-sm text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          Back to stories
+        </Link>
+
+        {loading ? (
+          <div className="mt-6 space-y-4" aria-label="Loading story">
+            <div className="h-6 w-40 animate-pulse bg-muted" />
+            <div className="h-10 w-full animate-pulse bg-muted" />
+            <div className="h-4 w-2/3 animate-pulse bg-muted" />
+            <div className="aspect-[21/9] w-full animate-pulse bg-muted" />
+            <div className="h-4 w-full animate-pulse bg-muted" />
+            <div className="h-4 w-5/6 animate-pulse bg-muted" />
+            <div className="h-4 w-3/4 animate-pulse bg-muted" />
+          </div>
+        ) : notFound ? (
+          <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
+            <p className="text-lg font-medium text-foreground">Story not found</p>
+            <p className="text-sm">
+              This item may have rotated out of {source ? SOURCE_LABELS[source] : "the feed"}.
+            </p>
+            <Link
+              href={backHref}
+              className="mt-2 inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Browse stories
+            </Link>
+          </div>
+        ) : error || !item ? (
+          <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
+            <p className="text-lg font-medium text-foreground">Couldn&apos;t load this story</p>
+            <p className="text-sm">{error ?? "Unknown error"}</p>
+            <Button variant="outline" className="mt-2" onClick={() => setReloadKey((k) => k + 1)}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <>
+            <article className="mt-4">
+              <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                <span className="inline-flex items-center rounded-full border border-orange-200 bg-orange-100/60 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">
+                  {SOURCE_LABELS[item.source ?? source ?? "hn"]}
+                </span>
+                {item.points !== 0 && (
+                  <span className="inline-flex items-center gap-1 font-medium text-orange-600 tabular-nums">
+                    <ArrowUp className="size-4" aria-hidden="true" />
+                    {formatNumber(item.points)} {item.scoreLabel ?? "points"}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="size-4" aria-hidden="true" />
+                  {timeAgo(item.published)}
+                </span>
+                {item.domain && <span>· {item.domain}</span>}
+              </div>
+
+              <h1 className="text-2xl font-bold leading-tight text-foreground [overflow-wrap:anywhere] md:text-3xl">
+                {item.title}
+              </h1>
+
+              <p className="mt-2 text-sm text-muted-foreground">
+                by{" "}
+                {item.authorUrl ? (
+                  <a
+                    href={item.authorUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-sm hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                  >
+                    {item.author}
+                  </a>
+                ) : (
+                  item.author
+                )}
+                {item.discussUrl && (
+                  <>
+                    {" · "}
+                    <a
+                      href={item.discussUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-sm hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                    >
+                      <MessageSquare className="size-4" aria-hidden="true" />
+                      {formatNumber(item.comments)} comments
+                    </a>
+                  </>
+                )}
+              </p>
+
+              {item.image && (
+                // eslint-disable-next-line @next/next/no-img-element -- remote covers from DEV.to, fixed aspect box
+                <img src={item.image} alt="" className="mt-5 aspect-[21/9] w-full rounded-lg object-cover" />
+              )}
+
+              {item.text && (
+                <p className="mt-5 whitespace-pre-line text-base leading-relaxed text-foreground/90 [overflow-wrap:anywhere]">
+                  {item.text}
+                </p>
+              )}
+
+              <div className="mt-6 flex flex-wrap items-center gap-2">
+                {item.url && (
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-11 items-center gap-2 rounded-md bg-orange-500 px-4 text-sm font-medium text-white hover:bg-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 sm:h-10"
+                  >
+                    <ExternalLink className="size-4" aria-hidden="true" />
+                    Open original article
+                  </a>
+                )}
+                {item.discussUrl && (
+                  <a
+                    href={item.discussUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-11 items-center gap-2 rounded-md border px-4 text-sm font-medium hover:border-orange-300 hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 sm:h-10"
+                  >
+                    <MessageSquare className="size-4" aria-hidden="true" />
+                    Discussion
+                  </a>
+                )}
+                <Button
+                  variant="outline"
+                  className={cn("h-11 gap-2 sm:h-10", bookmarked && "text-orange-500")}
+                  onClick={() => toggleBookmark(item.id, item)}
+                  aria-pressed={bookmarked}
+                >
+                  <Bookmark className={cn("size-4", bookmarked && "fill-current")} aria-hidden="true" />
+                  {bookmarked ? "Saved" : "Save"}
+                </Button>
+              </div>
+            </article>
+
+            {related.length > 0 && (
+              <section className="mt-10">
+                <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  More from {SOURCE_LABELS[item.source ?? source ?? "hn"]}
+                </h2>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {related.map((rel) => (
+                    <NewsCard
+                      key={rel.id}
+                      item={rel}
+                      bookmarked={bookmarks.has(rel.id)}
+                      onToggleBookmark={toggleBookmark}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

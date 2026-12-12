@@ -1,6 +1,7 @@
 "use client";
 
 import { memo } from "react";
+import Link from "next/link";
 import { Bookmark, Clock, MessageSquare, ArrowUp, ExternalLink } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -118,14 +119,12 @@ function HeroCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; book
           <img src={item.image} alt="" loading="lazy" className="mb-4 aspect-[21/9] w-full rounded-lg object-cover" />
         )}
         <h3 className="mb-3 text-xl font-bold leading-tight md:text-2xl text-foreground [overflow-wrap:anywhere]">
-          <a
-            href={item.url ?? discussUrlOf(item) ?? "#"}
-            target="_blank"
-            rel="noopener noreferrer"
+          <Link
+            href={`/item/${encodeURIComponent(item.id)}`}
             className="rounded-sm after:absolute after:inset-0 after:content-[''] hover:text-orange-700 dark:hover:text-orange-400"
           >
             {item.title}
-          </a>
+          </Link>
         </h3>
         {item.text && (
           <p className="mb-4 line-clamp-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{item.text}</p>
@@ -136,7 +135,18 @@ function HeroCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; book
             <Clock className="size-4" aria-hidden="true" />
             {timeAgo(item.published)}
           </span>
-          <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className="ml-auto -mr-2" />
+          {item.url && (
+            <a
+              href={item.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="relative z-10 ml-auto inline-flex size-11 -mr-1 items-center justify-center rounded-full text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+              aria-label="Open original article"
+            >
+              <ExternalLink className="size-4" aria-hidden="true" />
+            </a>
+          )}
+          <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className={item.url ? "-mr-2" : "ml-auto -mr-2"} />
         </div>
       </CardContent>
     </Card>
@@ -169,14 +179,12 @@ function CompactCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; b
         <div className="flex grow items-start gap-3 min-w-0">
           <div className="min-w-0 grow">
             <h3 className="mb-1.5 text-base font-semibold leading-snug group-hover:text-orange-600 transition-colors text-foreground [overflow-wrap:anywhere]">
-              <a
-                href={item.url ?? discussUrlOf(item) ?? "#"}
-                target="_blank"
-                rel="noopener noreferrer"
+              <Link
+                href={`/item/${encodeURIComponent(item.id)}`}
                 className="rounded-sm after:absolute after:inset-0 after:content-['']"
               >
                 {item.title}
-              </a>
+              </Link>
             </h3>
             {item.text && (
               <p className="text-xs text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">{item.text}</p>
@@ -188,10 +196,23 @@ function CompactCard({ item, bookmarked, onToggleBookmark }: { item: NewsItem; b
           )}
         </div>
         <div className="flex min-w-0 items-center justify-between pt-1 -mb-2">
-          <span className="max-w-[65%] truncate text-[11px] text-muted-foreground">
+          <span className="max-w-[55%] truncate text-[11px] text-muted-foreground">
             {sourceLabelOf(item)}{item.domain ? ` · ${item.domain}` : ""}
           </span>
-          <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className="-mr-2" />
+          <span className="flex items-center">
+            {item.url && (
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="relative z-10 inline-flex size-11 -ml-2 items-center justify-center rounded-full text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                aria-label="Open original article"
+              >
+                <ExternalLink className="size-4" aria-hidden="true" />
+              </a>
+            )}
+            <BookmarkButton item={item} bookmarked={bookmarked} onToggleBookmark={onToggleBookmark} className="-mr-2" />
+          </span>
         </div>
       </CardContent>
     </Card>

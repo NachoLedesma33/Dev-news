@@ -1,11 +1,12 @@
 import asyncio
 import html
 import json
+import os
 import re
 import threading
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from httpx import HTTPError
@@ -182,6 +183,26 @@ def _truncate(raw: str | None, limit: int = 500) -> str | None:
     return clean[:limit].rstrip() + "…" if len(clean) > limit else clean
 
 
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_REFLINK_RE = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
+_MD_IMG_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+
+
+def _strip_markdown(raw: str) -> str:
+    """Release bodies arrive as Markdown — keep readable plain text, drop syntax + link URLs."""
+    text = _MD_IMG_RE.sub(" ", raw)
+    text = _MD_LINK_RE.sub(r"\1", text)
+    text = _MD_REFLINK_RE.sub(r"\1", text)
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", text)
+    text = re.sub(r"(?m)^\s{0,3}>\s?", "", text)
+    text = re.sub(r"(?m)^\s*(---+|\*\*\*+|___+)\s*$", " ", text)
+    text = re.sub(r"(\*\*|__)(.*?)\1", r"\2", text)
+    text = re.sub(r"~~(.*?)~~", r"\1", text)
+    text = re.sub(r"`{1,3}([^`]*)`{1,3}", r"\1", text)
+    text = re.sub(r"(\*|_)(.*?)\1", r"\2", text)
+    return text
+
+
 def _matches(query: str, *fields: str | None) -> bool:
     if not query:
         return True
@@ -195,6 +216,34 @@ async def _get_json(client: httpx.AsyncClient, url: str, params: dict | None = N
     return resp.json()
 
 
+def _github_headers() -> dict[str, str]:
+    headers = {"user-agent": USER_AGENT, "accept": "application/vnd.github+json"}
+    # Optional server-side token raises GitHub API limit from 60/h/IP to 5000/h.
+    token = os.getenv("GITHUB_TOKEN")
+    if token:
+        headers["authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _map_lobsters_item(it: dict, detail: bool = False) -> dict:
+    url = it.get("url") or it.get("comments_url")
+    user = it.get("submitter_user") or "unknown"
+    return {
+        "id": f"lobsters:{it['short_id']}",
+        "source": "lobsters",
+        "title": strip_html(it.get("title") or ""),
+        "points": it.get("score") or 0,
+        "scoreLabel": "score",
+        "author": user,
+        "authorUrl": f"https://lobste.rs/~{user}" if user != "unknown" else None,
+        "time": _epoch_from_iso(it.get("created_at")),
+        "url": url,
+        "text": _truncate(it.get("description_plain") or it.get("description"), 8000 if detail else 500),
+        "comments": it.get("comment_count") or 0,
+        "discussUrl": it.get("comments_url"),
+    }
+
+
 async def fetch_lobsters(query: str = "") -> list[dict]:
     async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
         data = await _get_json(client, LOBSTERS_URL)
@@ -204,25 +253,35 @@ async def fetch_lobsters(query: str = "") -> list[dict]:
             continue
         if not _matches(query, it.get("title"), it.get("description_plain"), " ".join(it.get("tags") or [])):
             continue
-        url = it.get("url") or it.get("comments_url")
-        user = it.get("submitter_user") or "unknown"
-        items.append(
-            {
-                "id": f"lobsters:{it['short_id']}",
-                "source": "lobsters",
-                "title": strip_html(it["title"]),
-                "points": it.get("score") or 0,
-                "scoreLabel": "score",
-                "author": user,
-                "authorUrl": f"https://lobste.rs/~{user}" if user != "unknown" else None,
-                "time": _epoch_from_iso(it.get("created_at")),
-                "url": url,
-                "text": _truncate(it.get("description_plain") or it.get("description")),
-                "comments": it.get("comment_count") or 0,
-                "discussUrl": it.get("comments_url"),
-            }
-        )
+        items.append(_map_lobsters_item(it))
     return items[:30]
+
+
+def _map_dev_article(a: dict, detail: bool = False) -> dict:
+    username = (a.get("user") or {}).get("username") or "unknown"
+    # Detail gets the full body (HTML stripped; markdown fallback passed through _strip_markdown).
+    if detail:
+        raw = a.get("body_html")
+        if not raw and a.get("body_markdown"):
+            raw = _strip_markdown(a["body_markdown"])
+        text = _truncate(raw or a.get("description"), 8000)
+    else:
+        text = _truncate(a.get("description"))
+    return {
+        "id": f"devto:{a['id']}",
+        "source": "devto",
+        "title": strip_html(a.get("title") or ""),
+        "points": a.get("positive_reactions_count") or a.get("public_reactions_count") or 0,
+        "scoreLabel": "reactions",
+        "author": username,
+        "authorUrl": f"https://dev.to/{username}",
+        "time": _epoch_from_iso(a.get("published_at") or a.get("created_at")),
+        "url": a.get("url"),
+        "text": text,
+        "comments": a.get("comments_count") or 0,
+        "discussUrl": a.get("url"),
+        "image": a.get("cover_image"),
+    }
 
 
 async def fetch_devto(query: str = "") -> list[dict]:
@@ -236,32 +295,33 @@ async def fetch_devto(query: str = "") -> list[dict]:
             continue
         if not _matches(query, a.get("title"), a.get("description"), " ".join(a.get("tag_list") or [])):
             continue
-        username = (a.get("user") or {}).get("username") or "unknown"
-        items.append(
-            {
-                "id": f"devto:{a['id']}",
-                "source": "devto",
-                "title": strip_html(a["title"]),
-                "points": a.get("positive_reactions_count") or a.get("public_reactions_count") or 0,
-                "scoreLabel": "reactions",
-                "author": username,
-                "authorUrl": f"https://dev.to/{username}",
-                "time": _epoch_from_iso(a.get("published_at") or a.get("created_at")),
-                "url": a.get("url"),
-                "text": _truncate(a.get("description")),
-                "comments": a.get("comments_count") or 0,
-                "discussUrl": a.get("url"),
-                "image": a.get("cover_image"),
-            }
-        )
+        items.append(_map_dev_article(a))
     return items[:30]
+
+
+def _map_github_release(repo: str, rel: dict, detail: bool = False) -> dict:
+    tag = rel.get("tag_name") or ""
+    name = (rel.get("name") or "").strip()
+    title = f"{repo}: {strip_html(name)}" if name and name != tag else f"{repo} {tag}"
+    return {
+        "id": f"github:{repo}@{tag}",
+        "source": "github",
+        "title": title,
+        "points": 0,
+        "scoreLabel": None,
+        "author": repo,
+        "authorUrl": f"https://github.com/{repo}",
+        "time": _epoch_from_iso(rel.get("published_at") or rel.get("created_at")),
+        "url": rel.get("html_url"),
+        "text": _truncate(_strip_markdown(rel["body"]), 8000 if detail else 500) if rel.get("body") else None,
+        "comments": 0,
+        "discussUrl": None,
+    }
 
 
 async def fetch_github_releases(query: str = "") -> list[dict]:
     # 15s timeout: React's 50-release payload is large and slow under concurrency.
-    async with httpx.AsyncClient(
-        timeout=15.0, follow_redirects=True, headers={"user-agent": USER_AGENT, "accept": "application/vnd.github+json"}
-    ) as client:
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=_github_headers()) as client:
         results = await asyncio.gather(
             *[_get_json(client, f"https://api.github.com/repos/{repo}/releases", {"per_page": 50}) for repo in GITHUB_REPOS],
             return_exceptions=True,
@@ -275,27 +335,10 @@ async def fetch_github_releases(query: str = "") -> list[dict]:
             # Some repos (Node) publish alphas without the prerelease flag — filter by tag too.
             if not tag or rel.get("draft") or rel.get("prerelease") or _PRERELEASE_TAG_RE.search(tag):
                 continue
-            name = (rel.get("name") or "").strip()
-            title = f"{repo}: {strip_html(name)}" if name and name != tag else f"{repo} {tag}"
-            text = _truncate(rel.get("body"))
-            if not _matches(query, title, text, repo):
+            item = _map_github_release(repo, rel)
+            if not _matches(query, item["title"], item.get("text"), repo):
                 continue
-            collected.append(
-                {
-                    "id": f"github:{repo}@{tag}",
-                    "source": "github",
-                    "title": title,
-                    "points": 0,
-                    "scoreLabel": None,
-                    "author": repo,
-                    "authorUrl": f"https://github.com/{repo}",
-                    "time": _epoch_from_iso(rel.get("published_at") or rel.get("created_at")),
-                    "url": rel.get("html_url"),
-                    "text": text,
-                    "comments": 0,
-                    "discussUrl": None,
-                }
-            )
+            collected.append(item)
     if not collected:
         raise RuntimeError("GitHub releases unavailable")
     collected.sort(key=lambda x: x["time"], reverse=True)
@@ -414,3 +457,80 @@ async def fetch_rss(query: str = "") -> list[dict]:
         if counts[item["author"]] <= 8:
             capped.append(item)
     return [i for i in capped if _matches(query, i["title"], i.get("text"), i["author"])][:30]
+
+
+# --- Slice 5: single-item detail (parity with Next route ?item=) ---
+
+
+def _namespaced_id(item: dict) -> str:
+    raw = item.get("id")
+    return raw if isinstance(raw, str) else f"hn:{raw}"
+
+
+async def fetch_single_item(source: str, uid: str) -> dict | None:
+    prefix = f"{source}:"
+    if not uid.startswith(prefix):
+        return None
+    rest = uid[len(prefix) :]
+    try:
+        if source == "hn":
+            if not rest.isdigit():
+                return None
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                data = await fetch_story(client, int(rest), asyncio.Semaphore(1))
+            if not data or not data.get("title"):
+                return None
+            item = dict(data)
+            if item.get("title"):
+                item["title"] = strip_html(item["title"])
+            if item.get("text"):
+                item["text"] = strip_html(item["text"])
+            return item
+        if source == "lobsters":
+            async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+                data = await _get_json(client, f"https://lobste.rs/s/{quote(rest, safe='')}.json")
+            return _map_lobsters_item(data, detail=True) if data.get("title") else None
+        if source == "devto":
+            if not rest.isdigit():
+                return None
+            async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+                data = await _get_json(client, f"https://dev.to/api/articles/{rest}")
+            return _map_dev_article(data, detail=True) if data.get("title") else None
+        if source == "github":
+            repo, sep, tag = rest.rpartition("@")
+            if not sep or not repo or not tag:
+                return None
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=_github_headers()) as client:
+                releases = await _get_json(
+                    client, f"https://api.github.com/repos/{repo}/releases", {"per_page": 50}
+                )
+            if not isinstance(releases, list):
+                return None
+            rel = next((r for r in releases if r.get("tag_name") == tag), None)
+            return _map_github_release(repo, rel, detail=True) if rel else None
+        if source == "rss":
+            items = await fetch_rss("")
+            return next((i for i in items if i["id"] == uid), None)
+    except (HTTPError, RuntimeError, TypeError, ValueError):
+        return None
+    return None
+
+
+async def fetch_related(source: str, exclude_id: str) -> list[dict]:
+    """Same-source top items minus the current one (first 6). Never raises."""
+    try:
+        if source == "hn":
+            items = await get_top_stories(limit=30, feed="top")
+        elif source == "lobsters":
+            items = await fetch_lobsters("")
+        elif source == "devto":
+            items = await fetch_devto("")
+        elif source == "github":
+            items = await fetch_github_releases("")
+        elif source == "rss":
+            items = await fetch_rss("")
+        else:
+            return []
+    except Exception:  # noqa: BLE001 — related is best-effort, detail must still render
+        return []
+    return [i for i in items if _namespaced_id(i) != exclude_id][:6]

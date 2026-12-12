@@ -132,6 +132,21 @@ function truncateText(raw: string | null | undefined, max = 500): string | null 
   return clean.length > max ? `${clean.slice(0, max).trimEnd()}…` : clean;
 }
 
+/** Release bodies / markdown fallbacks arrive as Markdown — keep readable plain text, drop syntax + link URLs. */
+function stripMarkdown(raw: string): string {
+  return raw
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s{0,3}>\s?/gm, "")
+    .replace(/^\s*(---+|\*\*\*+|___+)\s*$/gm, " ")
+    .replace(/(\*\*|__)(.*?)\1/g, "$2")
+    .replace(/~~(.*?)~~/g, "$1")
+    .replace(/`{1,3}([^`]*)`{1,3}/g, "$1")
+    .replace(/(\*|_)(.*?)\1/g, "$2");
+}
+
 function matchesQuery(query: string, ...fields: (string | null | undefined)[]): boolean {
   if (!query) return true;
   const q = query.toLowerCase();
@@ -139,9 +154,14 @@ function matchesQuery(query: string, ...fields: (string | null | undefined)[]): 
 }
 
 async function fetchJson<T>(url: string, timeoutMs: number = FETCH_TIMEOUT_MS): Promise<T> {
+  const headers: Record<string, string> = { "user-agent": USER_AGENT, accept: "application/json" };
+  // Optional server-side token raises GitHub API limit from 60/h/IP to 5000/h. Never sent to client.
+  if (url.startsWith("https://api.github.com/") && process.env.GITHUB_TOKEN) {
+    headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  }
   const res = await fetch(url, {
     signal: AbortSignal.timeout(timeoutMs),
-    headers: { "user-agent": USER_AGENT, accept: "application/json" },
+    headers,
   });
   if (!res.ok) throw new Error(`Upstream ${res.status} for ${url}`);
   return res.json() as Promise<T>;
@@ -163,6 +183,24 @@ function hnAuthorUrl(author: string): string {
   return `https://news.ycombinator.com/user?id=${encodeURIComponent(author)}`;
 }
 
+function mapHnItem(item: HnItem): NewsItem {
+  return {
+    id: `hn:${item.id}`,
+    source: "hn",
+    title: stripHtml(item.title ?? ""),
+    points: item.score ?? 0,
+    scoreLabel: "points",
+    author: item.by ?? "unknown",
+    authorUrl: hnAuthorUrl(item.by ?? "unknown"),
+    published: formatTime(item.time ?? 0),
+    url: item.url ?? null,
+    text: item.text ? stripHtml(item.text) : null,
+    comments: item.descendants ?? 0,
+    discussUrl: hnDiscussUrl(item.id),
+    domain: domainOf(item.url ?? null),
+  };
+}
+
 async function fetchFeedStories(feed: FeedKey): Promise<NewsItem[]> {
   const ids: number[] = await fetch(`${HN_BASE}/${FEED_ENDPOINTS[feed]}.json`, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -181,21 +219,7 @@ async function fetchFeedStories(feed: FeedKey): Promise<NewsItem[]> {
 
   return items
     .filter((item): item is HnItem => item !== null && !!item.title && (item.type === "story" || item.type === "job"))
-    .map((item) => ({
-      id: `hn:${item.id}`,
-      source: "hn" as const,
-      title: stripHtml(item.title!),
-      points: item.score ?? 0,
-      scoreLabel: "points",
-      author: item.by ?? "unknown",
-      authorUrl: hnAuthorUrl(item.by ?? "unknown"),
-      published: formatTime(item.time ?? 0),
-      url: item.url ?? null,
-      text: item.text ? stripHtml(item.text) : null,
-      comments: item.descendants ?? 0,
-      discussUrl: hnDiscussUrl(item.id),
-      domain: domainOf(item.url ?? null),
-    }));
+    .map(mapHnItem);
 }
 
 async function searchStories(feed: FeedKey, query: string): Promise<NewsItem[]> {
@@ -248,30 +272,32 @@ interface LobstersItem {
   comments_url?: string;
 }
 
+function mapLobstersItem(item: LobstersItem, detail = false): NewsItem {
+  const url = item.url || item.comments_url || null;
+  return {
+    id: `lobsters:${item.short_id}`,
+    source: "lobsters",
+    title: stripHtml(item.title ?? ""),
+    points: item.score ?? 0,
+    scoreLabel: "score",
+    author: item.submitter_user ?? "unknown",
+    authorUrl: item.submitter_user ? `https://lobste.rs/~${item.submitter_user}` : null,
+    published: formatIso(item.created_at),
+    url,
+    text: truncateText(item.description_plain || item.description, detail ? 8000 : 500),
+    comments: item.comment_count ?? 0,
+    discussUrl: item.comments_url,
+    domain: domainOf(url),
+  };
+}
+
 async function fetchLobsters(query: string): Promise<NewsItem[]> {
   const data = await fetchJson<LobstersItem[]>("https://lobste.rs/hottest.json");
   return data
     .filter((item) => !!item.title && !!item.short_id)
     .filter((item) => matchesQuery(query, item.title, item.description_plain, (item.tags ?? []).join(" ")))
     .slice(0, 30)
-    .map((item) => {
-      const url = item.url || item.comments_url || null;
-      return {
-        id: `lobsters:${item.short_id}`,
-        source: "lobsters" as const,
-        title: stripHtml(item.title!),
-        points: item.score ?? 0,
-        scoreLabel: "score",
-        author: item.submitter_user ?? "unknown",
-        authorUrl: item.submitter_user ? `https://lobste.rs/~${item.submitter_user}` : null,
-        published: formatIso(item.created_at),
-        url,
-        text: truncateText(item.description_plain || item.description),
-        comments: item.comment_count ?? 0,
-        discussUrl: item.comments_url,
-        domain: domainOf(url),
-      };
-    });
+    .map((item) => mapLobstersItem(item));
 }
 
 interface DevToArticle {
@@ -286,7 +312,32 @@ interface DevToArticle {
   created_at?: string;
   cover_image?: string | null;
   tag_list?: string[];
+  body_markdown?: string | null;
+  body_html?: string | null;
   user?: { username?: string };
+}
+
+function mapDevArticle(a: DevToArticle, detail = false): NewsItem {
+  const username = a.user?.username ?? "unknown";
+  return {
+    id: `devto:${a.id}`,
+    source: "devto",
+    title: stripHtml(a.title ?? ""),
+    points: a.positive_reactions_count ?? a.public_reactions_count ?? 0,
+    scoreLabel: "reactions",
+    author: username,
+    authorUrl: `https://dev.to/${username}`,
+    published: formatIso(a.published_at ?? a.created_at),
+    url: a.url ?? null,
+    // Detail gets the full body (HTML stripped; markdown fallback passed through stripMarkdown).
+    text: detail
+      ? truncateText(a.body_html || (a.body_markdown ? stripMarkdown(a.body_markdown) : null) || a.description, 8000)
+      : truncateText(a.description),
+    comments: a.comments_count ?? 0,
+    discussUrl: a.url,
+    domain: domainOf(a.url ?? null),
+    image: a.cover_image ?? null,
+  };
 }
 
 async function fetchDevTo(query: string): Promise<NewsItem[]> {
@@ -297,25 +348,7 @@ async function fetchDevTo(query: string): Promise<NewsItem[]> {
     .filter((a) => !!a.title)
     .filter((a) => matchesQuery(query, a.title, a.description, (a.tag_list ?? []).join(" ")))
     .slice(0, 30)
-    .map((a) => {
-      const username = a.user?.username ?? "unknown";
-      return {
-        id: `devto:${a.id}`,
-        source: "devto" as const,
-        title: stripHtml(a.title!),
-        points: a.positive_reactions_count ?? a.public_reactions_count ?? 0,
-        scoreLabel: "reactions",
-        author: username,
-        authorUrl: `https://dev.to/${username}`,
-        published: formatIso(a.published_at ?? a.created_at),
-        url: a.url ?? null,
-        text: truncateText(a.description),
-        comments: a.comments_count ?? 0,
-        discussUrl: a.url,
-        domain: domainOf(a.url ?? null),
-        image: a.cover_image ?? null,
-      };
-    });
+    .map((a) => mapDevArticle(a));
 }
 
 interface GithubRelease {
@@ -337,6 +370,24 @@ const GITHUB_REPOS = [
   "rust-lang/rust",
   "tailwindlabs/tailwindcss",
 ] as const;
+
+function mapGithubRelease(repo: string, release: GithubRelease, detail = false): NewsItem {
+  const name = release.name?.trim();
+  const title = name && name !== release.tag_name ? `${repo}: ${stripHtml(name)}` : `${repo} ${release.tag_name}`;
+  return {
+    id: `github:${repo}@${release.tag_name}`,
+    source: "github",
+    title,
+    points: 0,
+    author: repo,
+    authorUrl: `https://github.com/${repo}`,
+    published: formatIso(release.published_at ?? release.created_at),
+    url: release.html_url ?? null,
+    text: release.body ? truncateText(stripMarkdown(release.body), detail ? 8000 : 500) : null,
+    comments: 0,
+    domain: domainOf(release.html_url ?? null),
+  };
+}
 
 async function fetchGithubReleases(query: string): Promise<NewsItem[]> {
   const perRepo = await Promise.allSettled(
@@ -369,25 +420,8 @@ async function fetchGithubReleases(query: string): Promise<NewsItem[]> {
 
   return capped
     .map(({ repo, release }) => {
-      const name = release.name?.trim();
-      const title = name && name !== release.tag_name ? `${repo}: ${stripHtml(name)}` : `${repo} ${release.tag_name}`;
-      const text = truncateText(release.body);
-      return {
-        item: {
-          id: `github:${repo}@${release.tag_name}`,
-          source: "github" as const,
-          title,
-          points: 0,
-          author: repo,
-          authorUrl: `https://github.com/${repo}`,
-          published: formatIso(release.published_at ?? release.created_at),
-          url: release.html_url ?? null,
-          text,
-          comments: 0,
-          domain: domainOf(release.html_url ?? null),
-        } satisfies NewsItem,
-        haystack: `${title} ${text ?? ""} ${repo}`,
-      };
+      const item = mapGithubRelease(repo, release);
+      return { item, haystack: `${item.title} ${item.text ?? ""} ${repo}` };
     })
     .filter(({ haystack }) => matchesQuery(query, haystack))
     .slice(0, 30)
@@ -496,6 +530,62 @@ function timestampOf(published: string): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
+async function fetchSingleItem(source: SourceKey, uid: string): Promise<NewsItem | null> {
+  const prefix = `${source}:`;
+  if (!uid.startsWith(prefix)) return null;
+  const rest = uid.slice(prefix.length);
+
+  switch (source) {
+    case "hn": {
+      if (!/^\d+$/.test(rest)) return null;
+      const item = (await fetch(`${HN_BASE}/item/${rest}.json`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      }).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as HnItem | null;
+      return item?.title ? mapHnItem(item) : null;
+    }
+    case "lobsters": {
+      const item = await fetchJson<LobstersItem>(`https://lobste.rs/s/${encodeURIComponent(rest)}.json`).catch(() => null);
+      return item?.title ? mapLobstersItem(item, true) : null;
+    }
+    case "devto": {
+      if (!/^\d+$/.test(rest)) return null;
+      const article = await fetchJson<DevToArticle>(`https://dev.to/api/articles/${rest}`).catch(() => null);
+      return article?.title ? mapDevArticle(article, true) : null;
+    }
+    case "github": {
+      const at = rest.lastIndexOf("@");
+      if (at <= 0) return null;
+      const repo = rest.slice(0, at);
+      const tag = rest.slice(at + 1);
+      const releases = await fetchJson<GithubRelease[]>(`https://api.github.com/repos/${repo}/releases?per_page=50`, 15_000).catch(() => null);
+      const release = releases?.find((r) => r.tag_name === tag);
+      return release ? mapGithubRelease(repo, release, true) : null;
+    }
+    case "rss": {
+      const all = await fetchRss("").catch(() => [] as NewsItem[]);
+      return all.find((i) => i.id === uid) ?? null;
+    }
+  }
+}
+
+async function fetchRelated(source: SourceKey, excludeId: string): Promise<NewsItem[]> {
+  try {
+    const list =
+      source === "hn"
+        ? await fetchFeedStories("top")
+        : source === "lobsters"
+          ? await fetchLobsters("")
+          : source === "devto"
+            ? await fetchDevTo("")
+            : source === "github"
+              ? await fetchGithubReleases("")
+              : await fetchRss("");
+    return list.filter((i) => i.id !== excludeId).slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
@@ -503,6 +593,21 @@ export async function GET(request: Request) {
   const source = parseSource(searchParams.get("source"));
   const feed = parseFeed(searchParams.get("feed"));
   const query = (searchParams.get("q") ?? "").trim();
+  const itemParam = (searchParams.get("item") ?? "").trim();
+
+  // Detail view: ?item=<namespaced uid> -> { item, related } (404 when the item no longer resolves).
+  if (itemParam) {
+    try {
+      const item = await fetchSingleItem(source, itemParam);
+      if (!item) return Response.json({ error: "Not found" }, { status: 404 });
+      const related = await fetchRelated(source, item.id);
+      return Response.json({ item, related });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      return Response.json({ error: message }, { status: 500 });
+    }
+  }
+
   const cacheKey =
     source === "hn"
       ? query
