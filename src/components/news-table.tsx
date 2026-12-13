@@ -4,6 +4,7 @@ import { memo, useRef, useEffect } from "react";
 import { Bookmark, MessageSquare, Clock } from "lucide-react";
 import { cn, timeAgo } from "@/lib/utils";
 import gsap from "gsap";
+import { useLocale } from "@/components/locale-provider";
 import type { NewsItem } from "@/types/news";
 
 interface NewsTableProps {
@@ -13,6 +14,7 @@ interface NewsTableProps {
 }
 
 export const NewsTable = memo(function NewsTable({ items, bookmarks, onToggleBookmark }: NewsTableProps) {
+  const { t, locale } = useLocale();
   const bodyRef = useRef<HTMLTableSectionElement>(null);
 
   useEffect(() => {
@@ -29,11 +31,11 @@ export const NewsTable = memo(function NewsTable({ items, bookmarks, onToggleBoo
       <table className="w-full text-xs font-mono">
         <thead>
           <tr className="border-b border-dashed-grid text-muted-foreground uppercase tracking-wider">
-            <th className="w-16 px-3 py-2 text-right">Score</th>
-            <th className="px-3 py-2 text-left">Title</th>
-            <th className="w-28 px-3 py-2 text-left">Author</th>
-            <th className="w-20 px-3 py-2 text-left">Time</th>
-            <th className="w-20 px-3 py-2 text-right">Comments</th>
+            <th className="w-16 px-3 py-2 text-right">{t("table.score")}</th>
+            <th className="px-3 py-2 text-left">{t("table.title")}</th>
+            <th className="w-28 px-3 py-2 text-left">{t("table.author")}</th>
+            <th className="w-20 px-3 py-2 text-left">{t("table.time")}</th>
+            <th className="w-20 px-3 py-2 text-right">{t("table.comments")}</th>
             <th className="w-10 px-3 py-2 text-center"></th>
           </tr>
         </thead>
@@ -64,7 +66,7 @@ export const NewsTable = memo(function NewsTable({ items, bookmarks, onToggleBoo
               <td className="px-3 py-2.5 text-muted-foreground tabular-nums">
                 <span className="flex items-center gap-1">
                   <Clock className="size-3" />
-                  {timeAgo(item.published)}
+                  {timeAgo(item.published, locale)}
                 </span>
               </td>
               <td className="px-3 py-2.5 text-right tabular-nums">
@@ -80,7 +82,7 @@ export const NewsTable = memo(function NewsTable({ items, bookmarks, onToggleBoo
                     "text-muted-foreground hover:text-orange-500 transition-colors",
                     bookmarks.has(item.id) && "text-orange-500"
                   )}
-                  aria-label={bookmarks.has(item.id) ? "Remove bookmark" : "Add bookmark"}
+                  aria-label={bookmarks.has(item.id) ? t("card.removeBookmark") : t("card.addBookmark")}
                 >
                   <Bookmark className={cn("size-3.5", bookmarks.has(item.id) && "fill-current")} />
                 </button>

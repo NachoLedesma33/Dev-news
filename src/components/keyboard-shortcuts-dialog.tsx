@@ -2,24 +2,26 @@
 
 import { useEffect, useRef } from "react";
 import { Keyboard, X } from "lucide-react";
+import { useLocale } from "@/components/locale-provider";
+import type { MessageKey } from "@/i18n/translations";
 
-export const KEYBOARD_SHORTCUTS: { keys: string; label: string }[] = [
-  { keys: "j / ↓", label: "Next story" },
-  { keys: "k / ↑", label: "Previous story" },
-  { keys: "Enter", label: "Open selected story" },
-  { keys: "← / →", label: "Previous / next story while reading" },
-  { keys: "+ / −", label: "Text size while reading" },
-  { keys: "o", label: "Open original article" },
-  { keys: "b", label: "Bookmark selected story" },
-  { keys: "r", label: "Toggle read selected story" },
-  { keys: "h", label: "Hide / unhide selected story" },
-  { keys: "y", label: "Copy link to selected story" },
-  { keys: "u", label: "Toggle unread only" },
-  { keys: "s", label: "Toggle saved stories" },
-  { keys: "/", label: "Search stories" },
-  { keys: "⌘K / Ctrl K", label: "Command palette" },
-  { keys: "?", label: "Show this help" },
-  { keys: "Esc", label: "Close help / clear search" },
+export const KEYBOARD_SHORTCUTS: { keys: string; labelKey: MessageKey }[] = [
+  { keys: "j / ↓", labelKey: "shortcuts.nextStory" },
+  { keys: "k / ↑", labelKey: "shortcuts.previousStory" },
+  { keys: "Enter", labelKey: "shortcuts.openSelected" },
+  { keys: "← / →", labelKey: "shortcuts.prevNextWhileReading" },
+  { keys: "+ / −", labelKey: "shortcuts.textSizeWhileReading" },
+  { keys: "o", labelKey: "shortcuts.openOriginal" },
+  { keys: "b", labelKey: "shortcuts.bookmarkSelected" },
+  { keys: "r", labelKey: "shortcuts.toggleReadSelected" },
+  { keys: "h", labelKey: "shortcuts.hideSelected" },
+  { keys: "y", labelKey: "shortcuts.copyLinkSelected" },
+  { keys: "u", labelKey: "shortcuts.toggleUnreadOnly" },
+  { keys: "s", labelKey: "shortcuts.toggleSaved" },
+  { keys: "/", labelKey: "shortcuts.searchStories" },
+  { keys: "⌘K / Ctrl K", labelKey: "shortcuts.commandPalette" },
+  { keys: "?", labelKey: "shortcuts.showHelp" },
+  { keys: "Esc", labelKey: "shortcuts.closeHelp" },
 ];
 
 interface KeyboardShortcutsDialogProps {
@@ -28,6 +30,7 @@ interface KeyboardShortcutsDialogProps {
 }
 
 export function KeyboardShortcutsDialog({ open, onClose }: KeyboardShortcutsDialogProps) {
+  const { t } = useLocale();
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -51,14 +54,14 @@ export function KeyboardShortcutsDialog({ open, onClose }: KeyboardShortcutsDial
         <div className="mb-3 flex items-center gap-2">
           <Keyboard className="size-5 text-orange-500" aria-hidden="true" />
           <h2 id="keyboard-shortcuts-title" className="text-base font-semibold text-foreground">
-            Keyboard shortcuts
+            {t("shortcuts.title")}
           </h2>
           <button
             ref={closeRef}
             type="button"
             className="ml-auto inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
             onClick={onClose}
-            aria-label="Close keyboard shortcuts"
+            aria-label={t("shortcuts.close")}
           >
             <X className="size-4" aria-hidden="true" />
           </button>
@@ -66,7 +69,7 @@ export function KeyboardShortcutsDialog({ open, onClose }: KeyboardShortcutsDial
         <dl className="space-y-1.5">
           {KEYBOARD_SHORTCUTS.map((s) => (
             <div key={s.keys} className="flex items-center justify-between gap-4 text-sm">
-              <dt className="text-muted-foreground">{s.label}</dt>
+              <dt className="text-muted-foreground">{t(s.labelKey)}</dt>
               <dd>
                 <kbd className="inline-block rounded border bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
                   {s.keys}
@@ -75,7 +78,7 @@ export function KeyboardShortcutsDialog({ open, onClose }: KeyboardShortcutsDial
             </div>
           ))}
         </dl>
-        <p className="mt-4 text-xs text-muted-foreground">Shortcuts pause while you type in the search box.</p>
+        <p className="mt-4 text-xs text-muted-foreground">{t("shortcuts.paused")}</p>
       </div>
     </div>
   );

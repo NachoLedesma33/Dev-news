@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useLocale } from "@/components/locale-provider";
 
 export interface PaletteItem {
   id: string;
@@ -21,6 +22,7 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
+  const { t } = useLocale();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -69,7 +71,7 @@ export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Command palette"
+        aria-label={t("palette.dialog")}
         className="w-full max-w-lg border bg-card shadow-lg"
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -98,17 +100,17 @@ export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
                 onClose();
               }
             }}
-            placeholder="Type a command — source, feed, saved, refresh…"
-            aria-label="Command search"
+            placeholder={t("palette.placeholder")}
+            aria-label={t("palette.searchLabel")}
             autoComplete="off"
             spellCheck={false}
             className="h-12 w-full bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
         </div>
 
-        <div className="max-h-[50vh] overflow-y-auto p-1.5" role="listbox" aria-label="Commands">
+        <div className="max-h-[50vh] overflow-y-auto p-1.5" role="listbox" aria-label={t("palette.commands")}>
           {filtered.length === 0 ? (
-            <p className="px-2 py-6 text-center text-sm text-muted-foreground">No matching commands</p>
+            <p className="px-2 py-6 text-center text-sm text-muted-foreground">{t("palette.noMatches")}</p>
           ) : (
             filtered.map((item, i) => (
               <div key={item.id}>
@@ -143,13 +145,13 @@ export function CommandPalette({ open, items, onClose }: CommandPaletteProps) {
 
         <div className="flex items-center gap-3 border-t px-3 py-2 text-[11px] text-muted-foreground">
           <span>
-            <kbd className="rounded border bg-muted px-1 font-mono">↑↓</kbd> navigate
+            <kbd className="rounded border bg-muted px-1 font-mono">↑↓</kbd> {t("palette.navigate")}
           </span>
           <span>
-            <kbd className="rounded border bg-muted px-1 font-mono">Enter</kbd> select
+            <kbd className="rounded border bg-muted px-1 font-mono">Enter</kbd> {t("palette.select")}
           </span>
           <span>
-            <kbd className="rounded border bg-muted px-1 font-mono">Esc</kbd> close
+            <kbd className="rounded border bg-muted px-1 font-mono">Esc</kbd> {t("palette.close")}
           </span>
         </div>
       </div>

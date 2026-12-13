@@ -12,7 +12,9 @@ import { Button } from "@/components/ui/button";
 import { useBookmarks, MAX_TAGS_PER_BOOKMARK } from "@/hooks/use-bookmarks";
 import { useReadItems } from "@/hooks/use-read-items";
 import { cn, formatNumber, timeAgo } from "@/lib/utils";
-import { SOURCE_KEYS, SOURCE_LABELS, type NewsComment, type NewsItem, type SourceKey } from "@/types/news";
+import { useLocale } from "@/components/locale-provider";
+import { SCORE_UNIT_KEY, SOURCE_LABEL_KEY } from "@/i18n/translations";
+import { SOURCE_KEYS, type NewsComment, type NewsItem, type SourceKey } from "@/types/news";
 
 interface DetailResponse {
   item: NewsItem;
@@ -52,6 +54,7 @@ function loadReaderPrefs(): ReaderPrefs {
 }
 
 export default function ItemPage() {
+  const { t, locale } = useLocale();
   const params = useParams();
   const router = useRouter();
   const rawUid = params.uid;
@@ -242,11 +245,11 @@ export default function ItemPage() {
           className="inline-flex items-center gap-1.5 rounded-sm text-sm text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
-          Back to stories
+          {t("detail.back")}
         </Link>
 
         {loading ? (
-          <div className="mt-6 space-y-4" aria-label="Loading story">
+          <div className="mt-6 space-y-4" aria-label={t("detail.loading")}>
             <div className="h-6 w-40 animate-pulse bg-muted" />
             <div className="h-10 w-full animate-pulse bg-muted" />
             <div className="h-4 w-2/3 animate-pulse bg-muted" />
@@ -257,23 +260,23 @@ export default function ItemPage() {
           </div>
         ) : notFound ? (
           <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
-            <p className="text-lg font-medium text-foreground">Story not found</p>
+            <p className="text-lg font-medium text-foreground">{t("detail.notFoundTitle")}</p>
             <p className="text-sm">
-              This item may have rotated out of {source ? SOURCE_LABELS[source] : "the feed"}.
+              {t("detail.notFoundBody", { source: source ? t(SOURCE_LABEL_KEY[source]) : t("detail.notFoundFeed") })}
             </p>
             <Link
               href={backHref}
               className="mt-2 inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-4 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Browse stories
+              {t("detail.browse")}
             </Link>
           </div>
         ) : error || !item ? (
           <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
-            <p className="text-lg font-medium text-foreground">Couldn&apos;t load this story</p>
-            <p className="text-sm">{error ?? "Unknown error"}</p>
+            <p className="text-lg font-medium text-foreground">{t("detail.errorTitle")}</p>
+            <p className="text-sm">{error ?? t("detail.unknownError")}</p>
             <Button variant="outline" className="mt-2" onClick={() => setReloadKey((k) => k + 1)}>
-              Try again
+              {t("detail.tryAgain")}
             </Button>
           </div>
         ) : (
@@ -281,23 +284,23 @@ export default function ItemPage() {
             <article className="mt-4">
               <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                 <span className="inline-flex items-center rounded-full border border-orange-200 bg-orange-100/60 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">
-                  {SOURCE_LABELS[item.source ?? source ?? "hn"]}
+                  {t(SOURCE_LABEL_KEY[item.source ?? source ?? "hn"])}
                 </span>
                 {read && (
                   <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                     <Check className="size-3" aria-hidden="true" />
-                    Read
+                    {t("card.read")}
                   </span>
                 )}
                 {item.points !== 0 && (
                   <span className="inline-flex items-center gap-1 font-medium text-orange-600 tabular-nums">
                     <ArrowUp className="size-4" aria-hidden="true" />
-                    {formatNumber(item.points)} {item.scoreLabel ?? "points"}
+                    {formatNumber(item.points, locale)} {t(SCORE_UNIT_KEY[item.scoreLabel ?? "points"] ?? "card.unit.points")}
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1">
                   <Clock className="size-4" aria-hidden="true" />
-                  {timeAgo(item.published)}
+                  {timeAgo(item.published, locale)}
                 </span>
                 {item.domain && <span>· {item.domain}</span>}
               </div>
@@ -307,7 +310,7 @@ export default function ItemPage() {
               </h1>
 
               <p className="mt-2 text-sm text-muted-foreground">
-                by{" "}
+                {t("detail.byLabel")}{" "}
                 {item.authorUrl ? (
                   <a
                     href={item.authorUrl}
@@ -330,7 +333,9 @@ export default function ItemPage() {
                       className="inline-flex items-center gap-1 rounded-sm hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                     >
                       <MessageSquare className="size-4" aria-hidden="true" />
-                      {formatNumber(item.comments)} comments
+                      {t(item.comments === 1 ? "detail.comments.one" : "detail.comments.other", {
+                        count: formatNumber(item.comments, locale),
+                      })}
                     </a>
                   </>
                 )}
@@ -356,7 +361,7 @@ export default function ItemPage() {
                     className="inline-flex h-11 items-center gap-2 rounded-md bg-orange-500 px-4 text-sm font-medium text-white hover:bg-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 sm:h-10"
                   >
                     <ExternalLink className="size-4" aria-hidden="true" />
-                    Open original article
+                    {t("card.openOriginal")}
                   </a>
                 )}
                 {item.discussUrl && (
@@ -367,7 +372,7 @@ export default function ItemPage() {
                     className="inline-flex h-11 items-center gap-2 rounded-md border px-4 text-sm font-medium hover:border-orange-300 hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 sm:h-10"
                   >
                     <MessageSquare className="size-4" aria-hidden="true" />
-                    Discussion
+                    {t("detail.discussion")}
                   </a>
                 )}
                 <Button
@@ -377,7 +382,7 @@ export default function ItemPage() {
                   aria-pressed={bookmarked}
                 >
                   <Bookmark className={cn("size-4", bookmarked && "fill-current")} aria-hidden="true" />
-                  {bookmarked ? "Saved" : "Save"}
+                  {bookmarked ? t("detail.saved") : t("detail.save")}
                 </Button>
                 <Button
                   variant="outline"
@@ -386,12 +391,12 @@ export default function ItemPage() {
                   aria-pressed={read}
                 >
                   {read ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
-                  {read ? "Mark unread" : "Mark read"}
+                  {read ? t("detail.markUnread") : t("detail.markRead")}
                 </Button>
                 <Button
                   variant="outline"
                   className={cn("h-11 gap-2 sm:h-10", copied && "text-orange-500")}
-                  aria-label={copied ? "Link copied" : "Share story"}
+                  aria-label={copied ? t("card.linkCopied") : t("detail.shareStory")}
                   onClick={async () => {
                     const result = await shareStory(item.id, item.title);
                     if (result === "failed") return;
@@ -401,12 +406,12 @@ export default function ItemPage() {
                   }}
                 >
                   {copied ? <Check className="size-4" aria-hidden="true" /> : <Share2 className="size-4" aria-hidden="true" />}
-                  {copied ? "Copied" : "Share"}
+                  {copied ? t("detail.copied") : t("detail.share")}
                 </Button>
                 <Button
                   variant="outline"
                   className="h-11 px-3 sm:h-10"
-                  aria-label="Decrease text size"
+                  aria-label={t("detail.decreaseText")}
                   disabled={readerPrefs.size === 0}
                   onClick={() => setReaderPrefs((p) => ({ ...p, size: Math.max(0, p.size - 1) }))}
                 >
@@ -415,7 +420,7 @@ export default function ItemPage() {
                 <Button
                   variant="outline"
                   className="h-11 px-3 sm:h-10"
-                  aria-label="Increase text size"
+                  aria-label={t("detail.increaseText")}
                   disabled={readerPrefs.size === 3}
                   onClick={() => setReaderPrefs((p) => ({ ...p, size: Math.min(3, p.size + 1) }))}
                 >
@@ -428,7 +433,7 @@ export default function ItemPage() {
                   onClick={() => setReaderPrefs((p) => ({ ...p, serif: !p.serif }))}
                 >
                   <Type className="size-4" aria-hidden="true" />
-                  Serif
+                  {t("detail.serif")}
                 </Button>
               </div>
 
@@ -436,17 +441,17 @@ export default function ItemPage() {
                 <div className="mt-4 border-t pt-4">
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
                     <Tag className="size-4 text-orange-500" aria-hidden="true" />
-                    Tags for this saved story
+                    {t("detail.tagsTitle")}
                   </h3>
                   {savedTags.length > 0 && (
-                    <ul className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Current tags">
+                    <ul className="mt-2 flex flex-wrap items-center gap-1.5" aria-label={t("detail.currentTags")}>
                       {savedTags.map((tag) => (
                         <li key={tag} className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 py-1 pl-3 pr-1.5 text-xs font-medium text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">
                           {tag}
                           <button
                             type="button"
                             onClick={() => setBookmarkTags(item.id, savedTags.filter((t) => t !== tag))}
-                            aria-label={`Remove tag ${tag}`}
+                            aria-label={t("detail.removeTag", { tag })}
                             className="inline-flex size-5 items-center justify-center rounded-full hover:bg-orange-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 dark:hover:bg-orange-900/60"
                           >
                             <X className="size-3" aria-hidden="true" />
@@ -470,23 +475,23 @@ export default function ItemPage() {
                       value={newTag}
                       onChange={(e) => setNewTag(e.target.value)}
                       maxLength={24}
-                      placeholder="Add a tag"
-                      aria-label="New tag"
+                      placeholder={t("detail.addTagPlaceholder")}
+                      aria-label={t("detail.newTag")}
                       className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                     />
                     <Button type="submit" variant="outline" className="h-10 shrink-0" disabled={!newTag.trim() || savedTags.length >= MAX_TAGS_PER_BOOKMARK}>
-                      Add tag
+                      {t("detail.addTag")}
                     </Button>
                   </form>
                   {savedTags.length >= MAX_TAGS_PER_BOOKMARK && (
-                    <p className="mt-2 text-xs text-muted-foreground">Maximum of {MAX_TAGS_PER_BOOKMARK} tags per story.</p>
+                    <p className="mt-2 text-xs text-muted-foreground">{t("detail.maxTags", { n: MAX_TAGS_PER_BOOKMARK })}</p>
                   )}
                 </div>
               )}
             </article>
 
             {hasStoryNav && (
-              <nav aria-label="Story navigation" className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <nav aria-label={t("detail.nav")} className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {prevStory ? (
                   <Link
                     href={`/item/${encodeURIComponent(prevStory.id)}`}
@@ -494,7 +499,7 @@ export default function ItemPage() {
                   >
                     <span className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-muted-foreground group-hover:text-orange-600">
                       <ArrowLeft className="size-3.5" aria-hidden="true" />
-                      Previous story
+                      {t("detail.previous")}
                     </span>
                     <span className="mt-1 block line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">{prevStory.title}</span>
                   </Link>
@@ -502,9 +507,9 @@ export default function ItemPage() {
                   <span aria-disabled="true" className="min-w-0 border border-dashed p-3 text-muted-foreground/60">
                     <span className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider">
                       <ArrowLeft className="size-3.5" aria-hidden="true" />
-                      Previous story
+                      {t("detail.previous")}
                     </span>
-                    <span className="mt-1 block text-sm">No previous story</span>
+                    <span className="mt-1 block text-sm">{t("detail.noPrevious")}</span>
                   </span>
                 )}
                 {nextStory ? (
@@ -513,7 +518,7 @@ export default function ItemPage() {
                     className="group min-w-0 border p-3 text-right transition-colors hover:border-orange-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                   >
                     <span className="flex items-center justify-end gap-1.5 text-xs font-medium uppercase tracking-wider text-muted-foreground group-hover:text-orange-600">
-                      Next story
+                      {t("detail.next")}
                       <ArrowRight className="size-3.5" aria-hidden="true" />
                     </span>
                     <span className="mt-1 block line-clamp-2 text-sm font-medium [overflow-wrap:anywhere]">{nextStory.title}</span>
@@ -521,24 +526,24 @@ export default function ItemPage() {
                 ) : (
                   <span aria-disabled="true" className="min-w-0 border border-dashed p-3 text-right text-muted-foreground/60">
                     <span className="flex items-center justify-end gap-1.5 text-xs font-medium uppercase tracking-wider">
-                      Next story
+                      {t("detail.next")}
                       <ArrowRight className="size-3.5" aria-hidden="true" />
                     </span>
-                    <span className="mt-1 block text-sm">No next story</span>
+                    <span className="mt-1 block text-sm">{t("detail.noNext")}</span>
                   </span>
                 )}
               </nav>
             )}
 
             {comments.length > 0 && (
-              <section className="mt-10" aria-label="Discussion comments">
+              <section className="mt-10" aria-label={t("detail.commentsSection")}>
                 <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Discussion{comments.length >= 40 ? " · first 40" : ""}
+                    {t("detail.discussion")}{comments.length >= 40 ? t("detail.firstForty") : ""}
                   </h2>
                   {collapsedComments.size > 0 && (
                     <span className="text-xs tabular-nums text-muted-foreground">
-                      {visibleComments.length} of {comments.length} shown
+                      {t("detail.shownOf", { shown: visibleComments.length, total: comments.length })}
                     </span>
                   )}
                   {hasCollapsibleComments && (
@@ -549,7 +554,7 @@ export default function ItemPage() {
                         onClick={() => setCollapsedComments(new Set(topLevelCollapsibleIds))}
                         className="rounded-sm text-xs font-medium text-muted-foreground hover:text-orange-600 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                       >
-                        Collapse all
+                        {t("detail.collapseAll")}
                       </button>
                       <button
                         type="button"
@@ -557,7 +562,7 @@ export default function ItemPage() {
                         onClick={() => setCollapsedComments(new Set())}
                         className="rounded-sm text-xs font-medium text-muted-foreground hover:text-orange-600 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                       >
-                        Expand all
+                        {t("detail.expandAll")}
                       </button>
                     </span>
                   )}
@@ -578,7 +583,7 @@ export default function ItemPage() {
                               type="button"
                               onClick={() => toggleComment(c.id)}
                               aria-expanded={!isCollapsed}
-                              aria-label={isCollapsed ? `Expand replies by ${c.author}` : `Collapse replies by ${c.author}`}
+                              aria-label={isCollapsed ? t("detail.expandReplies", { author: c.author }) : t("detail.collapseReplies", { author: c.author })}
                               className="-ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                             >
                               {isCollapsed ? <ChevronRight className="size-4" aria-hidden="true" /> : <ChevronDown className="size-4" aria-hidden="true" />}
@@ -597,7 +602,7 @@ export default function ItemPage() {
                             ) : (
                               <span className="font-medium text-foreground">{c.author}</span>
                             )}
-                            <span className="text-muted-foreground"> · {timeAgo(c.published)}</span>
+                            <span className="text-muted-foreground"> · {timeAgo(c.published, locale)}</span>
                           </div>
                         </div>
                         <p className={cn("mt-1 whitespace-pre-line text-foreground/90 [overflow-wrap:anywhere]", COMMENT_SIZE_CLASSES[readerPrefs.size], readerPrefs.serif && "font-serif")}>
@@ -609,7 +614,7 @@ export default function ItemPage() {
                             onClick={() => toggleComment(c.id)}
                             className="mt-1 rounded-sm text-xs font-medium text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                           >
-                            Show {replies} hidden {replies === 1 ? "reply" : "replies"}
+                            {t(replies === 1 ? "detail.showHiddenReplies.one" : "detail.showHiddenReplies.other", { n: replies })}
                           </button>
                         )}
                       </li>
@@ -622,7 +627,7 @@ export default function ItemPage() {
             {related.length > 0 && (
               <section className="mt-10">
                 <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  More from {SOURCE_LABELS[item.source ?? source ?? "hn"]}
+                  {t("detail.moreFrom", { source: t(SOURCE_LABEL_KEY[item.source ?? source ?? "hn"]) })}
                 </h2>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {related.map((rel) => (
