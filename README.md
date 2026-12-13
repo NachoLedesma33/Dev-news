@@ -2,7 +2,7 @@
 
 **Tu mañana dev, en un solo feed.** 📬
 
-Un lector diario para desarrolladores que unifica Hacker News, Lobsters, DEV.to, GitHub Releases y los blogs técnicos que ya leés — en una sola interfaz rápida, con lectura y discusión in-app, organización personal y cero cuentas.
+Un lector diario para desarrolladores que unifica Hacker News, Lobsters, DEV.to, GitHub Releases y los blogs técnicos que ya leés — en una sola interfaz rápida, con lectura y discusión in-app, organización personal y cero cuentas. Interfaz en **inglés y español**.
 
 **Abrir la app → https://dev-news-taupe.vercel.app** · Instalable como PWA en escritorio y móvil.
 
@@ -21,6 +21,7 @@ Dev-News junta las fuentes en un solo lugar y te deja **leer, guardar, organizar
 - 🗂️ **Tu biblioteca, tuya.** Guardadas con snapshots que no rotan, tags, leídas, ocultas restaurables, “seguí leyendo” y marcador **New** desde tu última visita. Sin registro, sin base de datos: tus datos quedan en tu dispositivo y se pueden exportar en JSON cuando quieras.
 - ⌨️ **Pensada para power-users.** Paleta de comandos con `⌘K`, navegación completa por teclado (`j`/`k`, `b`, `r`, `h`, `y`, `?`…), compartir en un clic y preferencias de lectura (tamaño y serif).
 - 📲 **PWA instalable y offline-aware.** Se instala como app; las navegaciones tienen fallback cacheado y página offline, mientras los datos siempre vienen frescos de red.
+- 🌎 **En tu idioma.** Interfaz completa en inglés y español (incluidos lectores de pantalla), con un toggle EN/ES en la barra superior que recuerda tu elección.
 
 **Para quién:** desarrolladores que siguen el ecosistema (frameworks, lenguajes, herramientas) y quieren una rutina de lectura diaria rápida, ordenada y sin algoritmos opacos de por medio.
 
@@ -55,6 +56,12 @@ Dev-News junta las fuentes en un solo lugar y te deja **leer, guardar, organizar
 - `j`/`k` o `↑`/`↓` mueven el foco entre historias; `Enter` abre, `o` abre original, `b` guarda, `r` marca leída, `h` oculta, `y` copia el enlace, `u` alterna unread-only, `s` alterna guardadas, `/` busca, `?` muestra la ayuda completa.
 - Paleta de comandos con `⌘K` / `Ctrl+K` (fuentes, feeds, fechas, tags, acciones).
 
+**Idioma**
+
+- Inglés y español, con diccionarios tipados (`src/i18n/translations.ts`): si falta una traducción, el build falla.
+- Toggle EN/ES en la barra superior; se detecta el idioma del navegador la primera vez y la elección se guarda en `localStorage` (también convertible por URL con `?lang=`).
+- Números, fechas relativas y etiquetas accesibles (`aria-label`) también siguen el idioma activo.
+
 **PWA**
 
 - Manifest (`src/app/manifest.ts`) con íconos 192/512/maskable y apple-touch-icon; instalable en escritorio y móvil.
@@ -76,6 +83,7 @@ Todos los filtros viven en la URL (compartibles y con botón atrás):
 | `unread=1` | — | Solo no leídas |
 | `new=1` | — | Solo publicadas desde tu última visita |
 | `hidden=1` | — | Solo historias ocultas |
+| `lang` | `en`, `es` | Idioma de la interfaz (gana sobre la preferencia guardada) |
 
 ## Desarrollo local
 
@@ -97,7 +105,7 @@ Hay **dos implementaciones de la misma API con paridad obligada** (cualquier cam
 
 IDs namespaced por fuente: `hn:<n>`, `lobsters:<id>`, `devto:<id>`, `github:<repo>@<tag>`, `rss:<host>:<hash>`. Caché server-side: 120s general, 30 min para GitHub/RSS.
 
-El estado del usuario es 100% client-only en `localStorage`: bookmarks (`devnews-bookmarks-v2`), leídas y continue-reading (`devnews-read-v1`, `devnews-read-items-v1`), ocultas (`devnews-hidden-v1`), última visita (`devnews-last-visit-v1`) y preferencias de lectura (`devnews-reader-prefs-v1`), con sync entre tabs vía evento `storage`.
+El estado del usuario es 100% client-only en `localStorage`: bookmarks (`devnews-bookmarks-v2`), leídas y continue-reading (`devnews-read-v1`, `devnews-read-items-v1`), ocultas (`devnews-hidden-v1`), última visita (`devnews-last-visit-v1`), preferencias de lectura (`devnews-reader-prefs-v1`) e idioma (`devnews-lang`), con sync entre tabs vía evento `storage`.
 
 ## Comandos
 
@@ -122,9 +130,10 @@ src/
 │   ├── item/[uid]/page.tsx   # Detalle: cuerpo, comentarios, tags, prev/next
 │   ├── api/news/route.ts     # API local (paridad con Python)
 │   ├── manifest.ts           # Manifest PWA
-│   └── layout.tsx            # Metadatos + registro del SW
-├── components/               # news-card, navbar, paleta, diálogo de atajos, footer, pwa-register
+│   └── layout.tsx            # Metadatos + script de idioma + registro del SW
+├── components/               # news-card, navbar, paleta, diálogo de atajos, footer, pwa-register, locale-provider/toggle
 ├── hooks/                    # use-news, use-bookmarks, use-read-items, use-hidden-items
+├── i18n/translations.ts      # Diccionarios EN/ES, mapas de labels y translate()
 ├── lib/                      # share, story-nav, mock-data, utils
 └── types/news.ts             # NewsItem, PAGE_SIZE, fuentes y filtros de fecha
 api/hn_app/                   # Backend Python de producción (FastAPI)
