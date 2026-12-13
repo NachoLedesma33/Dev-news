@@ -41,7 +41,7 @@ Me encantaría que lo pruebes y me cuentes qué te falta: ¿qué fuente agregar�
 
 Código abierto: https://github.com/NachoLedesma33/Dev-news
 
-#BuildInPublic #NextJS #React #TypeScript #WebDev #PWA #OpenSource #DeveloperTools
+#BuildInPublic #NextJS #React #TypeScript #WebDev #PWA #OpenSource #DeveloperTools #TailwindCSS #Python #FastAPI #FullStack #DesarrolloWeb #SideProject #IndieHacker
 
 ---
 
