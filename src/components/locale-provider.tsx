@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { isLocale, translate, type Locale, type MessageKey } from "@/i18n/translations";
+import { isLocale, translate, type Locale, type MessageKey, type MessageParams } from "@/i18n/translations";
 
 const STORAGE_KEY = "devnews-lang";
 
@@ -28,7 +28,7 @@ interface LocaleContextValue {
   locale: Locale;
   setLocale: (locale: Locale) => void;
   /** Translate a dictionary key into the active language. */
-  t: (key: MessageKey) => string;
+  t: (key: MessageKey, params?: MessageParams) => string;
 }
 
 const LocaleContext = createContext<LocaleContextValue | null>(null);
@@ -71,7 +71,10 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, []);
 
-  const t = useCallback((key: MessageKey) => translate(locale, key), [locale]);
+  const t = useCallback(
+    (key: MessageKey, params?: MessageParams) => translate(locale, key, params),
+    [locale]
+  );
 
   const value = useMemo<LocaleContextValue>(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
 

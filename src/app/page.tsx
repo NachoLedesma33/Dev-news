@@ -15,31 +15,32 @@ import { useHiddenItems } from "@/hooks/use-hidden-items";
 import { useNews } from "@/hooks/use-news";
 import { useDebounce } from "@/hooks/use-debounce";
 import { Button } from "@/components/ui/button";
+import { useLocale } from "@/components/locale-provider";
 import { cn, formatNumber, timeAgo } from "@/lib/utils";
 import { storeStoryQueue } from "@/lib/story-nav";
-import { FEED_KEYS, SINCE_KEYS, SINCE_LABELS, SINCE_SECONDS, SOURCE_KEYS, SOURCE_LABELS, type FeedKey, type SinceKey, type SourceKey } from "@/types/news";
+import {
+  FEED_HERO_KEY,
+  FEED_LABEL_KEY,
+  SINCE_LABEL_KEY,
+  SOURCE_HERO_KEY,
+  SOURCE_LABEL_KEY,
+  type MessageKey,
+} from "@/i18n/translations";
+import { FEED_KEYS, SINCE_KEYS, SINCE_SECONDS, SOURCE_KEYS, type FeedKey, type SinceKey, type SourceKey } from "@/types/news";
 
-const FEEDS: { key: FeedKey; label: string; hero: string }[] = [
-  { key: "top", label: "Top", hero: "Top story" },
-  { key: "new", label: "New", hero: "Newest story" },
-  { key: "best", label: "Best", hero: "Best story" },
-  { key: "ask", label: "Ask HN", hero: "Top Ask HN" },
-  { key: "show", label: "Show HN", hero: "Top Show HN" },
-  { key: "job", label: "Jobs", hero: "Top job posting" },
-];
+type BookmarkSortKey = "saved" | "newest" | "oldest" | "title" | "discussed";
+
+const BOOKMARK_SORTS = [
+  { key: "saved", labelKey: "home.sort.saved" },
+  { key: "newest", labelKey: "home.sort.newest" },
+  { key: "oldest", labelKey: "home.sort.oldest" },
+  { key: "title", labelKey: "home.sort.title" },
+  { key: "discussed", labelKey: "home.sort.discussed" },
+] as const satisfies readonly { key: BookmarkSortKey; labelKey: MessageKey }[];
 
 function parseFeed(raw: string | null): FeedKey {
   return FEED_KEYS.includes(raw as FeedKey) ? (raw as FeedKey) : "top";
 }
-
-const SOURCES: { key: SourceKey; hero: string }[] = [
-  { key: "all", hero: "Latest across all sources" },
-  { key: "hn", hero: "" },
-  { key: "lobsters", hero: "Hottest on Lobsters" },
-  { key: "devto", hero: "Top DEV article" },
-  { key: "github", hero: "Latest release" },
-  { key: "rss", hero: "Latest post" },
-];
 
 function parseSource(raw: string | null): SourceKey {
   return SOURCE_KEYS.includes(raw as SourceKey) ? (raw as SourceKey) : "hn";
@@ -48,15 +49,6 @@ function parseSource(raw: string | null): SourceKey {
 function parseSince(raw: string | null): SinceKey {
   return SINCE_KEYS.includes(raw as SinceKey) ? (raw as SinceKey) : "all";
 }
-
-const BOOKMARK_SORTS = [
-  { key: "saved", label: "Recently saved" },
-  { key: "newest", label: "Newest published" },
-  { key: "oldest", label: "Oldest published" },
-  { key: "title", label: "Title A-Z" },
-  { key: "discussed", label: "Most discussed" },
-] as const;
-type BookmarkSortKey = (typeof BOOKMARK_SORTS)[number]["key"];
 
 function parseBookmarkSort(raw: string | null): BookmarkSortKey {
   return BOOKMARK_SORTS.some((s) => s.key === raw) ? (raw as BookmarkSortKey) : "saved";
@@ -92,6 +84,7 @@ function focusStoryLink(id: string) {
 }
 
 function HomeContent() {
+  const { t, locale } = useLocale();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -229,8 +222,10 @@ function HomeContent() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    setLibraryMessage(`Exported ${bookmarkItems.length} saved ${bookmarkItems.length === 1 ? "story" : "stories"}`);
-  }, [bookmarkItems]);
+    setLibraryMessage(
+      t(bookmarkItems.length === 1 ? "library.exported.one" : "library.exported.other", { n: bookmarkItems.length })
+    );
+  }, [bookmarkItems, t]);
 
   const onImportFile = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -238,22 +233,26 @@ function HomeContent() {
     if (!file) return;
     try {
       const added = importBookmarks(JSON.parse(await file.text()) as unknown);
-      setLibraryMessage(added ? `Imported ${added} saved ${added === 1 ? "story" : "stories"}` : "No new stories imported");
+      setLibraryMessage(
+        added
+          ? t(added === 1 ? "library.imported.one" : "library.imported.other", { n: added })
+          : t("library.nothingImported")
+      );
     } catch {
-      setLibraryMessage("Import failed: not a valid bookmark file");
+      setLibraryMessage(t("library.importFailed"));
     }
-  }, [importBookmarks]);
+  }, [importBookmarks, t]);
 
   const onClearSaved = useCallback(() => {
     if (!confirmClearSaved) {
       setConfirmClearSaved(true);
-      setLibraryMessage("Click again to clear all saved stories");
+      setLibraryMessage(t("library.confirmClear"));
       return;
     }
     clearBookmarks();
     setConfirmClearSaved(false);
-    setLibraryMessage("Saved stories cleared");
-  }, [confirmClearSaved, clearBookmarks]);
+    setLibraryMessage(t("library.cleared"));
+  }, [confirmClearSaved, clearBookmarks, t]);
 
   // Auto-refresh live feed every 5 min while the tab is visible.
   useEffect(() => {
@@ -471,42 +470,42 @@ function HomeContent() {
 
   const baseCount = showBookmarks ? bookmarkItems.length : items.length;
   const heroLabel = showBookmarks
-    ? "Saved story"
+    ? t("home.savedStory")
     : searchQuery.trim()
-      ? "Top result"
+      ? t("home.topResult")
       : source === "hn"
-        ? (FEEDS.find((f) => f.key === feed)?.hero ?? "Top story")
-        : (SOURCES.find((s) => s.key === source)?.hero ?? "Top story");
+        ? t(FEED_HERO_KEY[feed])
+        : t(SOURCE_HERO_KEY[source]);
 
   const [hero, ...rest] = filtered;
 
   const paletteItems: PaletteItem[] = [
-    ...SOURCES.map(
+    ...SOURCE_KEYS.map(
       (s): PaletteItem => ({
-        id: `source:${s.key}`,
-        label: SOURCE_LABELS[s.key],
-        section: "Source",
-        hint: !showBookmarks && source === s.key ? "Current" : undefined,
-        run: () => selectSource(s.key),
+        id: `source:${s}`,
+        label: t(SOURCE_LABEL_KEY[s]),
+        section: t("palette.section.source"),
+        hint: !showBookmarks && source === s ? t("palette.current") : undefined,
+        run: () => selectSource(s),
       })
     ),
     ...(source === "hn" && !showBookmarks
-      ? FEEDS.map(
+      ? FEED_KEYS.map(
           (f): PaletteItem => ({
-            id: `feed:${f.key}`,
-            label: f.label,
-            section: "HN feed",
-            hint: feed === f.key ? "Current" : undefined,
-            run: () => selectFeed(f.key),
+            id: `feed:${f}`,
+            label: t(FEED_LABEL_KEY[f]),
+            section: t("palette.section.hnFeed"),
+            hint: feed === f ? t("palette.current") : undefined,
+            run: () => selectFeed(f),
           })
         )
       : []),
     ...SINCE_KEYS.map(
       (s): PaletteItem => ({
         id: `since:${s}`,
-        label: SINCE_LABELS[s],
-        section: "Published",
-        hint: since === s ? "Current" : undefined,
+        label: t(SINCE_LABEL_KEY[s]),
+        section: t("palette.section.published"),
+        hint: since === s ? t("palette.current") : undefined,
         run: () => selectSince(s),
       })
     ),
@@ -516,8 +515,8 @@ function HomeContent() {
         return {
           id: `tag:${tag}`,
           label: tag,
-          section: "Saved tags",
-          hint: showBookmarks && tagFilter === tag ? "Current" : `${count} saved`,
+          section: t("palette.section.savedTags"),
+          hint: showBookmarks && tagFilter === tag ? t("palette.current") : t("palette.savedCount", { n: count }),
           run: () => {
             setTagFilter(tag);
             if (!showBookmarks) setShowBookmarks(true);
@@ -528,38 +527,38 @@ function HomeContent() {
     ),
     {
       id: "action:saved",
-      label: showBookmarks ? "Show all stories" : "Show saved stories",
-      section: "Actions",
-      hint: bookmarks.size ? `${bookmarks.size} saved` : undefined,
+      label: showBookmarks ? t("palette.showAll") : t("palette.showSaved"),
+      section: t("palette.section.actions"),
+      hint: bookmarks.size ? t("palette.savedCount", { n: bookmarks.size }) : undefined,
       run: () => setBookmarksMode(!showBookmarks),
     },
     {
       id: "action:unread",
-      label: unreadOnly ? "Show read and unread stories" : "Show unread only",
-      section: "Actions",
-      hint: unreadOnly ? "On" : undefined,
+      label: unreadOnly ? t("palette.showReadAndUnread") : t("palette.showUnreadOnly"),
+      section: t("palette.section.actions"),
+      hint: unreadOnly ? t("palette.on") : undefined,
       run: () => selectUnreadOnly(!unreadOnly),
     },
     {
       id: "action:new",
-      label: newOnly ? "Show stories of any age" : "Show new only",
-      section: "Actions",
-      hint: newOnly ? "On" : visitWatermark !== null && newIds.size ? `${newIds.size} new` : undefined,
+      label: newOnly ? t("palette.showAnyAge") : t("palette.showNewOnly"),
+      section: t("palette.section.actions"),
+      hint: newOnly ? t("palette.on") : visitWatermark !== null && newIds.size ? t("palette.newCount", { n: newIds.size }) : undefined,
       disabled: showBookmarks || visitWatermark === null,
       run: () => selectNewOnly(!newOnly),
     },
     {
       id: "action:hidden",
-      label: hiddenOnly ? "Show visible stories" : "Show hidden stories",
-      section: "Actions",
-      hint: hiddenOnly ? "On" : hiddenInPool ? `${hiddenInPool} hidden` : undefined,
+      label: hiddenOnly ? t("palette.showVisible") : t("palette.showHidden"),
+      section: t("palette.section.actions"),
+      hint: hiddenOnly ? t("palette.on") : hiddenInPool ? t("palette.hiddenCount", { n: hiddenInPool }) : undefined,
       disabled: !hiddenOnly && hiddenInPool === 0,
       run: () => selectHiddenOnly(!hiddenOnly),
     },
     {
       id: "action:hide-selected",
-      label: selectedId && hiddenIds.has(selectedId) ? "Unhide selected story" : "Hide selected story",
-      section: "Actions",
+      label: selectedId && hiddenIds.has(selectedId) ? t("palette.unhideSelected") : t("palette.hideSelected"),
+      section: t("palette.section.actions"),
       hint: "h",
       disabled: !selectedId,
       run: () => {
@@ -570,22 +569,22 @@ function HomeContent() {
     },
     {
       id: "action:refresh",
-      label: "Refresh stories",
-      section: "Actions",
+      label: t("palette.refresh"),
+      section: t("palette.section.actions"),
       disabled: showBookmarks,
       run: () => refetch(),
     },
     {
       id: "action:mark-read",
-      label: "Mark shown read",
-      section: "Actions",
+      label: t("palette.markRead"),
+      section: t("palette.section.actions"),
       disabled: !filtered.length || allFilteredRead,
       run: () => markAllRead(filtered),
     },
     {
       id: "action:top",
-      label: "Go to top story",
-      section: "Actions",
+      label: t("palette.goTop"),
+      section: t("palette.section.actions"),
       disabled: !filtered.length,
       run: () => {
         setSelectedId(filtered[0].id);
@@ -594,8 +593,8 @@ function HomeContent() {
     },
     {
       id: "action:shortcuts",
-      label: "Keyboard shortcuts",
-      section: "Actions",
+      label: t("palette.shortcuts"),
+      section: t("palette.section.actions"),
       hint: "?",
       run: () => setShowShortcuts(true),
     },
@@ -642,27 +641,33 @@ function HomeContent() {
       />
 
       <main className="mx-auto max-w-6xl px-4 py-6">
-        <h1 className="sr-only">Dev News — stories from Hacker News, Lobsters, DEV.to, GitHub Releases and RSS</h1>
+        <h1 className="sr-only">{t("home.titleSr")}</h1>
         <p className="sr-only" aria-live="polite">
-          {filtered.length} {filtered.length === 1 ? "story" : "stories"} shown
+          {t(filtered.length === 1 ? "home.storiesShown.one" : "home.storiesShown.other", {
+            count: formatNumber(filtered.length, locale),
+          })}
         </p>
         {error && (
           <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-            <p>{source === "hn" ? "Live stories unavailable. Showing offline examples." : `This source is unavailable right now (${SOURCE_LABELS[source]}).`}</p>
+            <p>
+              {source === "hn"
+                ? t("home.errorOffline")
+                : `${t("home.errorSourceUnavailable")} (${t(SOURCE_LABEL_KEY[source])}).`}
+            </p>
             <Button variant="outline" size="sm" onClick={refetch} className="ml-auto h-8">
-              Retry
+              {t("home.retry")}
             </Button>
           </div>
         )}
 
-        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="News source">
-          {SOURCES.map((s) => {
-            const active = !showBookmarks && source === s.key;
+        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={t("home.sourceGroup")}>
+          {SOURCE_KEYS.map((s) => {
+            const active = !showBookmarks && source === s;
             return (
               <button
-                key={s.key}
+                key={s}
                 type="button"
-                onClick={() => selectSource(s.key)}
+                onClick={() => selectSource(s)}
                 aria-pressed={active}
                 className={cn(
                   "h-10 rounded-full border px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
@@ -671,14 +676,14 @@ function HomeContent() {
                     : "border-border bg-muted/50 hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
                 )}
               >
-                {SOURCE_LABELS[s.key]}
+                {t(SOURCE_LABEL_KEY[s])}
               </button>
             );
           })}
         </div>
 
-        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Published since">
-          <span className="mr-1 text-xs font-medium text-muted-foreground">Published</span>
+        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={t("home.sinceGroup")}>
+          <span className="mr-1 text-xs font-medium text-muted-foreground">{t("home.published")}</span>
           {SINCE_KEYS.map((s) => {
             const active = since === s;
             return (
@@ -694,7 +699,7 @@ function HomeContent() {
                     : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
                 )}
               >
-                {SINCE_LABELS[s]}
+                {t(SINCE_LABEL_KEY[s])}
               </button>
             );
           })}
@@ -704,7 +709,7 @@ function HomeContent() {
               onClick={() => selectNewOnly(!newOnly)}
               aria-pressed={newOnly}
               disabled={visitWatermark === null || showBookmarks}
-              title={visitWatermark === null ? "New stories appear from your next visit" : undefined}
+              title={visitWatermark === null ? t("home.newOnlyTitle") : undefined}
               className={cn(
                 "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
                 newOnly
@@ -713,7 +718,7 @@ function HomeContent() {
               )}
             >
               <Sparkles className="size-3.5" aria-hidden="true" />
-              New only{localPool.length && !showBookmarks ? ` (${newIds.size})` : ""}
+              {t("home.newOnly")}{localPool.length && !showBookmarks ? ` (${newIds.size})` : ""}
             </button>
             <button
               type="button"
@@ -727,7 +732,7 @@ function HomeContent() {
               )}
             >
               {unreadOnly ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
-              Unread only{localPool.length ? ` (${unreadInPool})` : ""}
+              {t("home.unreadOnly")}{localPool.length ? ` (${unreadInPool})` : ""}
             </button>
             {(hiddenInPool > 0 || hiddenOnly) && (
               <button
@@ -742,7 +747,7 @@ function HomeContent() {
                 )}
               >
                 <EyeOff className="size-3.5" aria-hidden="true" />
-                Hidden ({hiddenInPool})
+                {t("home.hidden")} ({hiddenInPool})
               </button>
             )}
             <Button
@@ -753,14 +758,14 @@ function HomeContent() {
               disabled={!filtered.length || allFilteredRead}
             >
               <CheckCheck className="size-4" aria-hidden="true" />
-              Mark shown read
+              {t("home.markShownRead")}
             </Button>
           </div>
         </div>
 
         {showBookmarks && (
-          <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Saved stories tools">
-            <span className="mr-1 text-xs font-medium text-muted-foreground">Saved</span>
+          <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={t("home.savedGroup")}>
+            <span className="mr-1 text-xs font-medium text-muted-foreground">{t("home.saved")}</span>
             {BOOKMARK_SORTS.map((s) => {
               const active = bookmarkSort === s.key;
               return (
@@ -776,25 +781,25 @@ function HomeContent() {
                       : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
                   )}
                 >
-                  {s.label}
+                  {t(s.labelKey)}
                 </button>
               );
             })}
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
               <Button variant="outline" size="sm" className="h-9 gap-1.5 rounded-full" onClick={exportSaved} disabled={!bookmarkItems.length}>
                 <Download className="size-4" aria-hidden="true" />
-                Export saved
+                {t("home.exportSaved")}
               </Button>
               <Button variant="outline" size="sm" className="h-9 gap-1.5 rounded-full" onClick={() => importInputRef.current?.click()}>
                 <Upload className="size-4" aria-hidden="true" />
-                Import saved
+                {t("home.importSaved")}
               </Button>
               <input
                 ref={importInputRef}
                 type="file"
                 accept="application/json,.json"
                 className="hidden"
-                aria-label="Import saved stories file"
+                aria-label={t("home.importLabel")}
                 onChange={onImportFile}
               />
               <Button
@@ -805,12 +810,12 @@ function HomeContent() {
                 disabled={!bookmarkItems.length}
               >
                 <Trash2 className="size-4" aria-hidden="true" />
-                {confirmClearSaved ? "Confirm clear saved" : "Clear saved"}
+                {confirmClearSaved ? t("home.confirmClearSaved") : t("home.clearSaved")}
               </Button>
             </div>
             {bookmarkTags.length > 0 && (
-              <div className="flex w-full flex-wrap items-center gap-1.5" role="group" aria-label="Saved story tags">
-                <span className="mr-1 text-xs font-medium text-muted-foreground">Tags</span>
+              <div className="flex w-full flex-wrap items-center gap-1.5" role="group" aria-label={t("home.tags")}>
+                <span className="mr-1 text-xs font-medium text-muted-foreground">{t("home.tags")}</span>
                 <button
                   type="button"
                   onClick={() => selectTag(null)}
@@ -822,7 +827,7 @@ function HomeContent() {
                       : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
                   )}
                 >
-                  All tags ({bookmarkItems.length})
+                  {t("home.allTags")} ({bookmarkItems.length})
                 </button>
                 {bookmarkTags.map(([tag, count]) => {
                   const active = tagFilter === tag;
@@ -853,14 +858,14 @@ function HomeContent() {
           </div>
         )}
 
-        <div className="mb-6 flex flex-wrap items-center gap-1.5" role="group" aria-label="News feed">
-          {source === "hn" && FEEDS.map((f) => {
-            const active = !showBookmarks && feed === f.key;
+        <div className="mb-6 flex flex-wrap items-center gap-1.5" role="group" aria-label={t("home.feedGroup")}>
+          {source === "hn" && FEED_KEYS.map((f) => {
+            const active = !showBookmarks && feed === f;
             return (
               <button
-                key={f.key}
+                key={f}
                 type="button"
-                onClick={() => selectFeed(f.key)}
+                onClick={() => selectFeed(f)}
                 aria-pressed={active}
                 className={cn(
                   "h-10 rounded-full border px-3.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500",
@@ -869,16 +874,16 @@ function HomeContent() {
                     : "border-border bg-background hover:border-orange-300 hover:text-orange-600 dark:hover:border-orange-700"
                 )}
               >
-                {f.label}
+                {t(FEED_LABEL_KEY[f])}
               </button>
             );
           })}
           <div className="ml-auto flex items-center gap-2">
             {refreshing && (
-              <span role="status" className="text-xs text-muted-foreground">Updating…</span>
+              <span role="status" className="text-xs text-muted-foreground">{t("home.updating")}</span>
             )}
             {updatedAt && !showBookmarks && !searchQuery.trim() && (
-              <span className="hidden text-xs text-muted-foreground sm:inline">Updated {timeAgo(updatedAt)}</span>
+              <span className="hidden text-xs text-muted-foreground sm:inline">{t("home.updated", { time: timeAgo(updatedAt, locale) })}</span>
             )}
             <Button
               variant="outline"
@@ -886,10 +891,10 @@ function HomeContent() {
               className="h-10 gap-1.5"
               onClick={refetch}
               disabled={refreshing || showBookmarks}
-              aria-label="Refresh stories"
+              aria-label={t("home.refreshLabel")}
             >
               <RefreshCw className={cn("size-4", refreshing && "animate-spin")} aria-hidden="true" />
-              Refresh
+              {t("home.refresh")}
             </Button>
             <Button
               variant="outline"
@@ -897,10 +902,10 @@ function HomeContent() {
               className="h-10 gap-1.5"
               onClick={() => setShowShortcuts(true)}
               aria-haspopup="dialog"
-              aria-label="Show keyboard shortcuts"
+              aria-label={t("home.shortcutsLabel")}
             >
               <Keyboard className="size-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Shortcuts</span>
+              <span className="hidden sm:inline">{t("home.shortcuts")}</span>
               <kbd className="hidden rounded border bg-muted px-1 font-mono text-[10px] sm:inline" aria-hidden="true">?</kbd>
             </Button>
           </div>
@@ -909,74 +914,88 @@ function HomeContent() {
         {filtered.length === 0 ? (
           showBookmarks && bookmarkItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
-              <p className="text-lg font-medium text-foreground">No bookmarks yet</p>
-              <p className="text-sm">Tap the bookmark icon on any story to save it here.</p>
+              <p className="text-lg font-medium text-foreground">{t("home.emptyBookmarksTitle")}</p>
+              <p className="text-sm">{t("home.emptyBookmarksBody")}</p>
               <Button variant="outline" className="mt-2" onClick={() => setBookmarksMode(false)}>
-                Browse stories
+                {t("home.browseStories")}
               </Button>
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
-              <p className="text-lg font-medium text-foreground">{noNew ? "No new stories" : caughtUp ? "All caught up" : hiddenEmpty ? "No hidden stories" : allHidden ? "All stories hidden" : noTagStories ? "No stories with this tag" : "No stories found"}</p>
+              <p className="text-lg font-medium text-foreground">
+                {noNew
+                  ? t("home.emptyNoNewTitle")
+                  : caughtUp
+                    ? t("home.emptyCaughtUpTitle")
+                    : hiddenEmpty
+                      ? t("home.emptyNoHiddenTitle")
+                      : allHidden
+                        ? t("home.emptyAllHiddenTitle")
+                        : noTagStories
+                          ? t("home.emptyNoTagTitle")
+                          : t("home.emptySearchTitle")}
+              </p>
               <p className="text-sm">
                 {noNew
-                  ? "Nothing here was published since your last visit."
+                  ? t("home.emptyNoNewBody")
                   : caughtUp
-                    ? "Everything shown here is already read."
+                    ? t("home.emptyCaughtUpBody")
                     : hiddenEmpty
-                      ? "Stories you hide will show up here."
+                      ? t("home.emptyNoHiddenBody")
                       : allHidden
-                        ? "Everything here is currently hidden."
+                        ? t("home.emptyAllHiddenBody")
                         : noTagStories
-                          ? <>Nothing saved with the tag &ldquo;{tagFilter}&rdquo; yet.</>
+                          ? t("home.emptyNoTagBody", { tag: tagFilter ?? "" })
                           : !searchQuery.trim() && since !== "all"
-                          ? `Nothing published in ${SINCE_LABELS[since].toLowerCase()}.`
-                          : <>Nothing matches{searchQuery ? ` “${searchQuery.trim()}”` : ""}. Try a different search.</>}
+                            ? t("home.emptySinceBody", { since: t(SINCE_LABEL_KEY[since]).toLowerCase() })
+                            : searchQuery.trim()
+                              ? t("home.emptySearchBody", { query: searchQuery.trim() })
+                              : t("home.emptySearchBodyNoQuery")}
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-2">
                 {noTagStories && (
                   <Button variant="outline" onClick={() => selectTag(null)}>
-                    Show all tags
+                    {t("home.showAllTags")}
                   </Button>
                 )}
                 {hiddenEmpty && (
                   <Button variant="outline" onClick={() => selectHiddenOnly(false)}>
-                    Show visible stories
+                    {t("home.showVisible")}
                   </Button>
                 )}
                 {allHidden && (
                   <Button variant="outline" onClick={() => selectHiddenOnly(true)}>
-                    View hidden stories
+                    {t("home.viewHidden")}
                   </Button>
                 )}
                 {newOnly && !showBookmarks && (
                   <Button variant="outline" onClick={() => selectNewOnly(false)}>
-                    Show all stories
+                    {t("home.showAll")}
                   </Button>
                 )}
                 {unreadOnly && (
                   <Button variant="outline" onClick={() => selectUnreadOnly(false)}>
-                    Show read stories
+                    {t("home.showRead")}
                   </Button>
                 )}
                 {caughtUp && (
                   <Button variant="outline" onClick={clearRead}>
-                    Reset read history
+                    {t("home.resetRead")}
                   </Button>
                 )}
                 {since !== "all" && (
                   <Button variant="outline" onClick={() => selectSince("all")}>
-                    Clear date filter
+                    {t("home.clearDate")}
                   </Button>
                 )}
                 {searchQuery && (
                   <Button variant="outline" onClick={() => setSearchInput("")}>
-                    Clear search
+                    {t("home.clearSearch")}
                   </Button>
                 )}
                 {showBookmarks && (
                   <Button variant="outline" onClick={() => setBookmarksMode(false)}>
-                    Show all stories
+                    {t("home.showAll")}
                   </Button>
                 )}
               </div>
@@ -985,15 +1004,15 @@ function HomeContent() {
         ) : (
           <>
             {!showBookmarks && !unreadOnly && !newOnly && !hiddenOnly && !searchQuery.trim() && visibleContinueItems.length > 0 && (
-              <section aria-label="Continue reading" className="mb-8">
+              <section aria-label={t("home.continueTitle")} className="mb-8">
                 <div className="mb-3 flex items-center gap-3">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Continue reading</h2>
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("home.continueTitle")}</h2>
                   <button
                     type="button"
                     onClick={clearContinueItems}
                     className="rounded-sm text-xs font-medium text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                   >
-                    Clear
+                    {t("home.clear")}
                   </button>
                 </div>
                 <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
@@ -1005,7 +1024,7 @@ function HomeContent() {
                       <button
                         type="button"
                         onClick={() => removeContinueItem(item.id)}
-                        aria-label={`Remove ${item.title} from continue reading`}
+                        aria-label={`${t("home.removeContinue")}: ${item.title}`}
                         className="absolute right-1 top-1 z-10 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground hover:text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
                       >
                         <X className="size-4" aria-hidden="true" />
@@ -1020,7 +1039,7 @@ function HomeContent() {
                         </span>
                       </Link>
                       <span className="block text-xs text-muted-foreground">
-                        {SOURCE_LABELS[item.source]} · {timeAgo(item.published)}
+                        {t(SOURCE_LABEL_KEY[item.source])} · {timeAgo(item.published, locale)}
                       </span>
                     </div>
                   ))}
@@ -1038,24 +1057,24 @@ function HomeContent() {
                 </div>
                 <aside className="lg:col-span-1 space-y-4">
                   <div className="rounded-none border border-dashed-grid p-4">
-                    <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Stories</div>
-                    <div className="mt-1 text-2xl font-bold font-heading text-orange-500 tabular-nums">{formatNumber(filtered.length)}</div>
+                    <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">{t("home.stories")}</div>
+                    <div className="mt-1 text-2xl font-bold font-heading text-orange-500 tabular-nums">{formatNumber(filtered.length, locale)}</div>
                     <div className="mt-3 h-2 w-full bg-muted overflow-hidden rounded-none">
                       <div className="h-full bg-orange-500 rounded-none" style={{ width: `${baseCount > 0 ? (filtered.length / baseCount) * 100 : 0}%` }} />
                     </div>
-                    <div className="mt-1 text-[10px] text-right text-muted-foreground tabular-nums">{formatNumber(filtered.length)} / {formatNumber(baseCount)}</div>
+                    <div className="mt-1 text-[10px] text-right text-muted-foreground tabular-nums">{formatNumber(filtered.length, locale)} / {formatNumber(baseCount, locale)}</div>
                   </div>
                   <div className="rounded-none border border-dashed-grid p-4">
-                    <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">{stats.mostDiscussed && stats.mostDiscussed.comments > 0 ? "Most discussed" : "Latest"}</div>
+                    <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">{stats.mostDiscussed && stats.mostDiscussed.comments > 0 ? t("home.mostDiscussed") : t("home.latest")}</div>
                     {stats.mostDiscussed ? (
                       <div className="mt-1">
                         <div className="text-2xl font-bold font-heading text-orange-500 tabular-nums">
-                          {formatNumber(stats.mostDiscussed.comments)}
-                          <span className="ml-1 text-xs font-medium text-muted-foreground">comments</span>
+                          {formatNumber(stats.mostDiscussed.comments, locale)}
+                          <span className="ml-1 text-xs font-medium text-muted-foreground">{t("home.commentsWord")}</span>
                         </div>
                         <p className="mt-1 line-clamp-2 text-sm text-foreground [overflow-wrap:anywhere]">{stats.mostDiscussed.title}</p>
                         <p className="mt-1 text-[10px] text-muted-foreground tabular-nums">
-                          {stats.avgPoints > 0 ? <>avg {formatNumber(stats.avgPoints)} pts · </> : null}{formatNumber(stats.totalComments)} total comments
+                          {stats.avgPoints > 0 ? <>{t("home.avg", { n: formatNumber(stats.avgPoints, locale) })} · </> : null}{t("home.totalComments", { n: formatNumber(stats.totalComments, locale) })}
                         </p>
                       </div>
                     ) : (
@@ -1068,7 +1087,7 @@ function HomeContent() {
 
             <EntranceWrapper as="section">
               <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground font-mono">
-                {searchQuery.trim() && !showBookmarks ? "More results" : "More stories"}
+                {searchQuery.trim() && !showBookmarks ? t("home.moreResults") : t("home.moreStories")}
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {rest.map((item) => (
@@ -1082,7 +1101,7 @@ function HomeContent() {
                 <div ref={loadMoreSentinelRef} aria-hidden="true" className="h-px w-full" />
                 {loadingMore && (
                   <p role="status" className="text-sm text-muted-foreground">
-                    Loading more stories…
+                    {t("home.loadingMoreStatus")}
                   </p>
                 )}
                 <Button
@@ -1091,11 +1110,11 @@ function HomeContent() {
                   disabled={loadingMore || refreshing}
                   aria-busy={loadingMore}
                 >
-                  {loadingMore ? "Loading more…" : loadMoreError ? "Retry loading more" : "Load more stories"}
+                  {loadingMore ? t("home.loadingMore") : loadMoreError ? t("home.retryLoadMore") : t("home.loadMore")}
                 </Button>
                 {loadMoreError && (
                   <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                    Couldn’t load more stories ({loadMoreError}).
+                    {t("home.loadMoreFailed", { error: loadMoreError })}
                   </p>
                 )}
               </div>
