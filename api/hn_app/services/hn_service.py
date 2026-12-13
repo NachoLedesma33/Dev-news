@@ -531,16 +531,36 @@ async def _fetch_one_feed(name: str, url: str) -> list[dict]:
         return _parse_feed_xml(resp.text[:2_000_000], name)
 
 
-async def fetch_rss(query: str = "", page: int = 1, since: str = "all") -> list[dict]:
+# Fetching all 12 feeds is the expensive part of every RSS response, and the
+# detail path used to redo it twice per click (item scan + related). Memoize
+# the merged, sorted list for 30 min, mirroring the TS route's rss: TTL.
+_RSS_ALL_CACHE: list[dict] | None = None
+_RSS_ALL_CACHED_AT: float = 0.0
+_RSS_ALL_TTL_SECONDS = 1800
+
+
+async def _fetch_rss_all() -> list[dict]:
+    global _RSS_ALL_CACHE, _RSS_ALL_CACHED_AT
+    now = datetime.now(tz=timezone.utc).timestamp()
+    if _RSS_ALL_CACHE is not None and now - _RSS_ALL_CACHED_AT < _RSS_ALL_TTL_SECONDS:
+        return _RSS_ALL_CACHE
     results = await asyncio.gather(*[_fetch_one_feed(n, u) for n, u in RSS_FEEDS], return_exceptions=True)
     items: list[dict] = []
     for r in results:
         if isinstance(r, Exception):
             continue
         items.extend(r)
+    items.sort(key=lambda x: x["time"], reverse=True)
+    if items:
+        _RSS_ALL_CACHE = items
+        _RSS_ALL_CACHED_AT = now
+    return items
+
+
+async def fetch_rss(query: str = "", page: int = 1, since: str = "all") -> list[dict]:
+    items = await _fetch_rss_all()
     if not items:
         raise RuntimeError("RSS feeds unavailable")
-    items.sort(key=lambda x: x["time"], reverse=True)
     # Cap per feed so prolific feeds (OpenAI) don't crowd out quieter ones (Rust, Python).
     capped: list[dict] = []
     counts: dict[str, int] = {}
@@ -694,52 +714,43 @@ async def _fetch_hn_raw(client: httpx.AsyncClient, story_id: int) -> dict | None
 
 
 async def _fetch_hn_comments(root_id: int) -> list[dict]:
-    async with httpx.AsyncClient(timeout=8.0) as client:
-        root = await _fetch_hn_raw(client, root_id)
-        if not root or not root.get("kids"):
-            return []
-        out: list[dict] = []
+    # Algolia's items endpoint returns the full comment tree in ONE request,
+    # replacing the old per-comment Firebase fetches (40+ RTTs, IP-paced by
+    # Firebase). Flattened here to the same DFS pre-order, caps and plain
+    # text the Firebase walk produced. Mirrors the TS implementation.
+    try:
+        async with httpx.AsyncClient(timeout=8.0, headers={"user-agent": USER_AGENT}) as client:
+            data = await _get_json(client, f"https://hn.algolia.com/api/v1/items/{root_id}")
+    except Exception:  # noqa: BLE001 — comments are best-effort
+        return []
+    out: list[dict] = []
 
-        async def walk(ids: list[int], depth: int) -> None:
-            if depth > MAX_COMMENT_DEPTH or len(out) >= MAX_COMMENTS or not ids:
+    def walk(nodes: list, depth: int) -> None:
+        if depth > MAX_COMMENT_DEPTH:
+            return
+        for node in nodes:
+            if len(out) >= MAX_COMMENTS:
                 return
-            sem = asyncio.Semaphore(10)
+            text = _truncate(node.get("text"), 1000)
+            if not text or (node.get("type") is not None and node.get("type") != "comment"):
+                continue
+            author = node.get("author") or "unknown"
+            out.append(
+                {
+                    "id": f"hn:{node.get('id')}",
+                    "author": author,
+                    "authorUrl": f"https://news.ycombinator.com/user?id={quote(author)}",
+                    "published": _format_epoch(_epoch_from_iso(node.get("created_at"))),
+                    "text": text,
+                    "depth": depth,
+                }
+            )
+            children = node.get("children")
+            if isinstance(children, list) and children:
+                walk(children, depth + 1)
 
-            async def one(sid: int) -> dict | None:
-                async with sem:
-                    return await _fetch_hn_raw(client, sid)
-
-            nodes = await asyncio.gather(*(one(i) for i in ids[: MAX_COMMENTS - len(out)]))
-            for node in nodes:
-                if len(out) >= MAX_COMMENTS:
-                    break
-                if (
-                    not node
-                    or node.get("type") != "comment"
-                    or node.get("deleted")
-                    or node.get("dead")
-                    or not node.get("text")
-                ):
-                    continue
-                text = _truncate(node.get("text"), 1000)
-                if not text:
-                    continue
-                author = node.get("by") or "unknown"
-                out.append(
-                    {
-                        "id": f"hn:{node.get('id')}",
-                        "author": author,
-                        "authorUrl": f"https://news.ycombinator.com/user?id={quote(author)}",
-                        "published": _format_epoch(node.get("time") or 0),
-                        "text": text,
-                        "depth": depth,
-                    }
-                )
-                if node.get("kids"):
-                    await walk(list(node["kids"]), depth + 1)
-
-        await walk(list(root["kids"]), 0)
-        return out
+    walk(data.get("children") or [], 0)
+    return out
 
 
 async def _fetch_lobsters_comments(short_id: str) -> list[dict]:
@@ -828,6 +839,26 @@ async def fetch_comments(source: str, uid: str) -> list[dict]:
         return []
 
 
+# GitHub page 1 is the expensive related-items source (9 repos); memoize it
+# for 30 min so detail clicks reuse the list the user just saw instead of
+# refetching every repo. Mirrors the TS route's github:p1 cache reuse.
+_GITHUB_PAGE1_CACHE: list[dict] | None = None
+_GITHUB_PAGE1_CACHED_AT: float = 0.0
+_GITHUB_PAGE1_TTL_SECONDS = 1800
+
+
+async def _fetch_github_page1() -> list[dict]:
+    global _GITHUB_PAGE1_CACHE, _GITHUB_PAGE1_CACHED_AT
+    now = datetime.now(tz=timezone.utc).timestamp()
+    if _GITHUB_PAGE1_CACHE is not None and now - _GITHUB_PAGE1_CACHED_AT < _GITHUB_PAGE1_TTL_SECONDS:
+        return _GITHUB_PAGE1_CACHE
+    items = await fetch_github_releases("", 1, "all")
+    if items:
+        _GITHUB_PAGE1_CACHE = items
+        _GITHUB_PAGE1_CACHED_AT = now
+    return items
+
+
 async def fetch_related(source: str, exclude_id: str) -> list[dict]:
     """Same-source top items minus the current one (first 6). Never raises."""
     try:
@@ -838,7 +869,7 @@ async def fetch_related(source: str, exclude_id: str) -> list[dict]:
         elif source == "devto":
             items = await fetch_devto("")
         elif source == "github":
-            items = await fetch_github_releases("")
+            items = await _fetch_github_page1()
         elif source == "rss":
             items = await fetch_rss("")
         else:

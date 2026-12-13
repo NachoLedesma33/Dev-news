@@ -1,3 +1,4 @@
+import asyncio
 import time
 from urllib.parse import quote, urlparse
 
@@ -79,9 +80,11 @@ async def list_news(
             if not raw_item:
                 return JSONResponse(status_code=404, content={"error": "Not found"})
             detail_item = _to_item(raw_item, source)
-            related_raw = await fetch_related(detail_item.source, detail_item.id)
+            related_raw, comments_raw = await asyncio.gather(
+                fetch_related(detail_item.source, detail_item.id),
+                fetch_comments(detail_item.source, item_param),
+            )
             related = [_to_item(r, detail_item.source) for r in related_raw if r.get("id") and r.get("title")]
-            comments_raw = await fetch_comments(detail_item.source, item_param)
             comments = [c for c in comments_raw if c.get("id") and c.get("text")]
             return {"item": detail_item, "related": related, "comments": comments}
         except Exception as exc:  # noqa: BLE001 — mirror Next route error envelope

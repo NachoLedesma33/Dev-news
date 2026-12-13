@@ -619,22 +619,48 @@ function parseFeedXml(xml: string, feedName: string): NewsItem[] {
   return items;
 }
 
-async function fetchRss(query: string, page = 1, since: SinceKey = "all"): Promise<NewsItem[]> {
-  const perFeed = await Promise.allSettled(
-    RSS_FEEDS.map(async (feed) => {
-      const res = await fetch(feed.url, {
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        headers: { "user-agent": USER_AGENT },
-      });
-      if (!res.ok) throw new Error(`RSS ${res.status} for ${feed.name}`);
-      const xml = (await res.text()).slice(0, 2_000_000);
-      return parseFeedXml(xml, feed.name);
-    })
-  );
-  const all = perFeed.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-  if (all.length === 0) throw new Error("RSS feeds unavailable");
+// Fetching all 12 feeds is the expensive part of every RSS response, and the
+// detail path used to redo it twice per click (item scan + related). Memoize
+// the merged, sorted list: the "rss:" cache prefix already gives it the 30 min
+// TTL, and concurrent callers share one in-flight fetch.
+let rssAllInFlight: Promise<NewsItem[]> | null = null;
 
-  all.sort((a, b) => timestampOf(b.published) - timestampOf(a.published));
+async function fetchRssAll(): Promise<NewsItem[]> {
+  const hit = cached("rss:all");
+  if (hit) return hit;
+  if (!rssAllInFlight) {
+    rssAllInFlight = (async () => {
+      const perFeed = await Promise.allSettled(
+        RSS_FEEDS.map(async (feed) => {
+          const res = await fetch(feed.url, {
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+            headers: { "user-agent": USER_AGENT },
+          });
+          if (!res.ok) throw new Error(`RSS ${res.status} for ${feed.name}`);
+          const xml = (await res.text()).slice(0, 2_000_000);
+          return parseFeedXml(xml, feed.name);
+        }),
+      );
+      const all = perFeed.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+      all.sort((a, b) => timestampOf(b.published) - timestampOf(a.published));
+      return all;
+    })()
+      .then((all) => {
+        if (all.length > 0) store("rss:all", all);
+        rssAllInFlight = null;
+        return all;
+      })
+      .catch((error) => {
+        rssAllInFlight = null;
+        throw error;
+      });
+  }
+  return rssAllInFlight;
+}
+
+async function fetchRss(query: string, page = 1, since: SinceKey = "all"): Promise<NewsItem[]> {
+  const all = await fetchRssAll();
+  if (all.length === 0) throw new Error("RSS feeds unavailable");
 
   // Cap per feed so prolific feeds (OpenAI) don't crowd out quieter ones (Rust, Python).
   const perFeedCount = new Map<string, number>();
@@ -746,31 +772,42 @@ async function fetchHnJson(id: number): Promise<HnItem | null> {
     .catch(() => null)) as HnItem | null;
 }
 
+interface AlgoliaComment {
+  id: number;
+  author?: string | null;
+  text?: string | null;
+  created_at?: string | null;
+  type?: string | null;
+  children?: AlgoliaComment[] | null;
+}
+
 async function fetchHnComments(rootId: number): Promise<NewsComment[]> {
-  const root = await fetchHnJson(rootId);
-  if (!root?.kids?.length) return [];
+  // Algolia's items endpoint returns the full comment tree in ONE request,
+  // replacing the old per-comment Firebase fetches (40+ RTTs, IP-paced by
+  // Firebase). Flattened here to the same DFS pre-order, caps and plain
+  // text the Firebase walk produced.
+  const data = await fetchJson<AlgoliaComment>(`https://hn.algolia.com/api/v1/items/${rootId}`).catch(() => null);
+  if (!data?.children?.length) return [];
   const out: NewsComment[] = [];
-  async function walk(ids: number[], depth: number): Promise<void> {
-    if (depth > MAX_COMMENT_DEPTH || out.length >= MAX_COMMENTS || !ids.length) return;
-    const nodes = await mapWithConcurrency(ids.slice(0, MAX_COMMENTS - out.length), 10, fetchHnJson);
+  const walk = (nodes: AlgoliaComment[], depth: number): void => {
+    if (depth > MAX_COMMENT_DEPTH) return;
     for (const node of nodes) {
-      if (out.length >= MAX_COMMENTS) break;
-      if (!node || node.type !== "comment" || node.deleted || node.dead || !node.text) continue;
+      if (out.length >= MAX_COMMENTS) return;
       const text = truncateText(node.text, 1000);
-      if (!text) continue;
-      const author = node.by ?? "unknown";
+      if (!text || (node.type != null && node.type !== "comment")) continue;
+      const author = node.author ?? "unknown";
       out.push({
         id: `hn:${node.id}`,
         author,
         authorUrl: `https://news.ycombinator.com/user?id=${encodeURIComponent(author)}`,
-        published: formatTime(node.time ?? 0),
+        published: formatIso(node.created_at),
         text,
         depth,
       });
-      if (node.kids?.length) await walk(node.kids, depth + 1);
+      if (node.children?.length) walk(node.children, depth + 1);
     }
-  }
-  await walk(root.kids, 0);
+  };
+  walk(data.children, 0);
   return out;
 }
 
@@ -848,8 +885,23 @@ async function fetchComments(source: SourceKey, uid: string): Promise<NewsCommen
 
 async function fetchRelated(source: SourceKey, excludeId: string): Promise<NewsItem[]> {
   try {
-    const list =
+    // Reuse the list response the user just saw (same cache keys the GET
+    // handler stores under) instead of refetching every source per click.
+    // RSS needs no key: fetchRssAll memoizes the merged feed list itself.
+    const listCacheKey =
       source === "hn"
+        ? "hn:feed:top:p1"
+        : source === "lobsters"
+          ? "lobsters:p1"
+          : source === "devto"
+            ? "devto:p1"
+            : source === "github"
+              ? "github:p1"
+              : null;
+    const hit = listCacheKey ? cached(listCacheKey) : null;
+    const list =
+      hit ??
+      (source === "hn"
         ? await fetchFeedStories("top")
         : source === "lobsters"
           ? await fetchLobsters("")
@@ -857,7 +909,7 @@ async function fetchRelated(source: SourceKey, excludeId: string): Promise<NewsI
             ? await fetchDevTo("")
             : source === "github"
               ? await fetchGithubReleases("")
-              : await fetchRss("");
+              : await fetchRss(""));
     return list.filter((i) => i.id !== excludeId).slice(0, 6);
   } catch {
     return [];
