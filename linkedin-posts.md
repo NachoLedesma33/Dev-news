@@ -2,7 +2,7 @@
 
 Tres versiones listas para copiar y pegar. Mi recomendación: **Versión 1** (historia + producto) para alcance general; **Versión 2** si tu audiencia es más técnica; **Versión 3** si querés algo corto y directo.
 
-Tips rápidos: publicá con una captura o un video corto de 20–30s mostrando el scroll, la paleta `⌘K` y el detalle de una historia. El link a la app suele rendir mejor en el primer comentario. Sobre emojis: la V1 los mantiene moderados (uno por sección, ayudan a escanear en el feed); la V2 va sin emojis a propósito —en audiencia técnica suman credibilidad—; la V3 conserva solo el del hook y el de cierre.
+Tips rápidos: publicá con una captura o un video corto de 30–45s mostrando el scroll, el cambio de idioma EN/ES, la paleta `⌘K` y el detalle de una historia. El link a la app suele rendir mejor en el primer comentario. Sobre emojis: la V1 los mantiene moderados (uno por sección, ayudan a escanear en el feed); la V2 va sin emojis a propósito —en audiencia técnica suman credibilidad—; la V3 conserva solo el del hook y el de cierre.
 
 ---
 
@@ -33,7 +33,10 @@ Paleta de comandos con `⌘K`, navegación completa por teclado (`j`/`k`, `h` pa
 📲 **PWA instalable**
 Se instala como app en escritorio y móvil, con soporte offline.
 
-Cómo lo construí: en **25 slices incrementales**, cada una verificada en el navegador y en producción antes de pasar a la siguiente. Esa disciplina —slice chico, deploy, prueba real— fue para mí lo más valioso del proyecto.
+🌎 **En inglés y en español**
+Toda la interfaz está traducida (incluidos los textos para lectores de pantalla) y se cambia con un toggle EN/ES que recuerda tu elección. Números, fechas relativas y etiquetas accesibles también siguen el idioma activo.
+
+Cómo lo construí: en **26 slices incrementales**, cada una verificada en el navegador y en producción antes de pasar a la siguiente. Esa disciplina —slice chico, deploy, prueba real— fue para mí lo más valioso del proyecto.
 
 Stack: Next.js 15 + React 19 + TypeScript + Tailwind CSS… con un backend Python/FastAPI en producción. Detalles técnicos en una próxima publicación 😉
 
@@ -67,10 +70,13 @@ Cada fuente pagina a su manera (ventanas en Algolia/Firebase, `page` en DEV.to/G
 120s en general, 30 minutos en GitHub/RSS. Y el service worker de la PWA deja `/api/news` **network-only**: cachear datos vivos es mostrar noticias viejas con cara de nuevas.
 
 **Local-first sin backend de usuarios**
-Bookmarks con snapshots, leídas, ocultas, tags y preferencias viven en `localStorage` con sync entre tabs. La app funciona como single-player total: cero cuentas, cero base de datos.
+Bookmarks con snapshots, leídas, ocultas, tags, preferencias de lectura e idioma viven en `localStorage` con sync entre tabs. La app funciona como single-player total: cero cuentas, cero base de datos.
 
-**25 slices, cada una desplegada y verificada en vivo**
-Nada de “big bang release”: cada slice (desde el orden real de HN hasta tags en guardadas y la PWA) se probó en el navegador contra producción antes de seguir.
+**i18n propio, sin dependencias**
+Diccionarios tipados en TypeScript (inglés como fuente, español como `Record<MessageKey, string>`): si falta una traducción, el build falla. El idioma sale de `?lang=` → `localStorage` → `navigator.language`, y el primer render siempre es inglés para no romper la hidratación de Next.js; un script inline ajusta `<html lang>` antes del paint.
+
+**26 slices, cada una desplegada y verificada en vivo**
+Nada de “big bang release”: cada slice (desde el orden real de HN hasta tags en guardadas, la PWA y el i18n) se probó en el navegador contra producción antes de seguir.
 
 Stack: Next.js 15 · React 19 · TypeScript · Tailwind v4 · FastAPI/Python · Vercel.
 
@@ -88,11 +94,11 @@ Repo completo (con README que documenta arquitectura, params de URL y atajos): h
 
 Construí **Dev-News**: Hacker News, Lobsters, DEV.to, GitHub Releases y 12 blogs, unificados en un lector rápido, con lectura y discusión in-app.
 
-Incluye: guardadas con tags, “seguí leyendo”, filtro de lo nuevo desde tu última visita, historias ocultas, paleta `⌘K`, navegación por teclado y PWA instalable. Todo local, sin cuenta.
+Incluye: guardadas con tags, “seguí leyendo”, filtro de lo nuevo desde tu última visita, historias ocultas, paleta `⌘K`, navegación por teclado, PWA instalable e interfaz en inglés y español con un toggle. Todo local, sin cuenta.
 
 👉 https://dev-news-taupe.vercel.app
 
-Lo hice en 25 slices incrementales, verificando cada una en producción. Código abierto: https://github.com/NachoLedesma33/Dev-news
+Lo hice en 26 slices incrementales, verificando cada una en producción. Código abierto: https://github.com/NachoLedesma33/Dev-news
 
 Probalo y contame qué fuente o función te falta 👇
 
