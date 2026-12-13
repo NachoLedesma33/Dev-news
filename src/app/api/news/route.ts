@@ -930,11 +930,16 @@ export async function GET(request: Request) {
   // Detail view: ?item=<namespaced uid> -> { item, related } (404 when the item no longer resolves).
   if (itemParam) {
     try {
+      // Comments key off the uid alone (source prefix + id), so start that
+      // fetch alongside the item instead of serializing item -> comments.
+      const derivedRaw = source === "all" ? itemParam.split(":")[0] : source;
+      const derived = (SOURCE_KEYS.includes(derivedRaw as SourceKey) ? derivedRaw : source) as SourceKey;
+      const commentsPromise = fetchComments(derived, itemParam);
       const item = await fetchSingleItem(source, itemParam);
       if (!item) return Response.json({ error: "Not found" }, { status: 404 });
       const [related, comments] = await Promise.all([
         fetchRelated(item.source, item.id),
-        fetchComments(item.source, itemParam),
+        commentsPromise,
       ]);
       return Response.json({ item, related, comments });
     } catch (error) {

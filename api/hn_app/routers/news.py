@@ -76,14 +76,17 @@ async def list_news(
     # Detail view: ?item=<namespaced uid> -> { item, related } (404 when unresolvable).
     if item_param:
         try:
-            raw_item = await fetch_single_item(source, item_param)
+            # Comments key off the uid alone (source prefix + id), so start that
+            # fetch alongside the item instead of serializing item -> comments.
+            derived = item_param.split(":", 1)[0] if source == "all" else source
+            raw_item, comments_raw = await asyncio.gather(
+                fetch_single_item(source, item_param),
+                fetch_comments(derived, item_param),
+            )
             if not raw_item:
                 return JSONResponse(status_code=404, content={"error": "Not found"})
             detail_item = _to_item(raw_item, source)
-            related_raw, comments_raw = await asyncio.gather(
-                fetch_related(detail_item.source, detail_item.id),
-                fetch_comments(detail_item.source, item_param),
-            )
+            related_raw = await fetch_related(detail_item.source, detail_item.id)
             related = [_to_item(r, detail_item.source) for r in related_raw if r.get("id") and r.get("title")]
             comments = [c for c in comments_raw if c.get("id") and c.get("text")]
             return {"item": detail_item, "related": related, "comments": comments}
