@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/hooks/use-theme";
+import { useLocale } from "@/components/locale-provider";
+import { LocaleToggle } from "@/components/locale-toggle";
 
 interface NavbarProps {
   showBookmarks: boolean;
@@ -20,6 +22,7 @@ interface NavbarProps {
 
 export function Navbar({ showBookmarks, onToggleBookmarks, searchQuery, onSearchChange, bookmarkCount = 0, onOpenCommandPalette }: NavbarProps) {
   const { theme, toggleTheme } = useTheme();
+  const { t } = useLocale();
   const inputRef = useRef<HTMLInputElement>(null);
   const sw = 1.5;
 
@@ -55,18 +58,18 @@ export function Navbar({ showBookmarks, onToggleBookmarks, searchQuery, onSearch
             name="q"
             autoComplete="off"
             spellCheck={false}
-            placeholder="Search stories…"
+            placeholder={t("nav.searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             className="h-11 min-w-0 pl-9 pr-16 text-base sm:h-9 sm:text-sm"
-            aria-label="Search stories"
+            aria-label={t("nav.searchLabel")}
           />
           {searchQuery ? (
             <button
               type="button"
               onClick={() => { onSearchChange(""); inputRef.current?.focus(); }}
               className="absolute right-1.5 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
-              aria-label="Clear search"
+              aria-label={t("nav.clearSearch")}
             >
               <X className="size-4" aria-hidden="true" />
             </button>
@@ -77,12 +80,14 @@ export function Navbar({ showBookmarks, onToggleBookmarks, searchQuery, onSearch
           )}
         </div>
 
+        <LocaleToggle />
+
         <Button
           variant="ghost"
           size="icon"
           onClick={toggleTheme}
           className="size-11 shrink-0 sm:size-9"
-          aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          aria-label={theme === "dark" ? t("nav.switchToLight") : t("nav.switchToDark")}
         >
           {theme === "dark" ? <Sun className="size-4" strokeWidth={sw} aria-hidden="true" /> : <Moon className="size-4" strokeWidth={sw} aria-hidden="true" />}
         </Button>
@@ -93,7 +98,7 @@ export function Navbar({ showBookmarks, onToggleBookmarks, searchQuery, onSearch
           onClick={onToggleBookmarks}
           className={cn("relative size-11 shrink-0 sm:size-9", showBookmarks && "text-orange-500")}
           aria-pressed={showBookmarks}
-          aria-label={showBookmarks ? "Show all stories" : `Show bookmarked stories${bookmarkCount ? ` (${bookmarkCount})` : ""}`}
+          aria-label={showBookmarks ? t("nav.showAllStories") : `${t("nav.showBookmarked")}${bookmarkCount ? ` (${bookmarkCount})` : ""}`}
         >
           <Bookmark className="size-4" strokeWidth={sw} aria-hidden="true" />
           {bookmarkCount > 0 && (

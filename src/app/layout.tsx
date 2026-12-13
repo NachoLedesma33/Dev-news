@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Footer } from "@/components/footer";
+import { LocaleProvider } from "@/components/locale-provider";
 import { PwaRegister } from "@/components/pwa-register";
 
 export const metadata: Metadata = {
@@ -26,6 +27,19 @@ const themeScript = `
     try { theme = localStorage.getItem(key); } catch(e) {}
     if (!theme) theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     document.documentElement.classList.toggle("dark", theme === "dark");
+
+    // Language: ?lang= in the URL → saved choice → browser preference. Applied
+    // before paint so <html lang> is right for screen readers on first load.
+    var lang;
+    try {
+      var fromUrl = new URL(window.location.href).searchParams.get("lang");
+      if (fromUrl === "en" || fromUrl === "es") lang = fromUrl;
+      if (!lang) lang = localStorage.getItem("devnews-lang");
+    } catch(e) {}
+    if (lang !== "en" && lang !== "es") {
+      lang = (navigator.language || "en").toLowerCase().indexOf("es") === 0 ? "es" : "en";
+    }
+    document.documentElement.lang = lang;
   })();
 `;
 
@@ -36,8 +50,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="min-h-screen antialiased flex flex-col">
-        <div className="flex-1">{children}</div>
-        <Footer />
+        <LocaleProvider>
+          <div className="flex-1">{children}</div>
+          <Footer />
+        </LocaleProvider>
         <PwaRegister />
       </body>
     </html>
