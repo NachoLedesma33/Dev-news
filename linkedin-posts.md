@@ -92,14 +92,28 @@ Repo completo (con README que documenta arquitectura, params de URL y atajos): h
 
 📬 Tu mañana dev, en un solo feed.
 
-Construí **Dev-News**: Hacker News, Lobsters, DEV.to, GitHub Releases y 12 blogs, unificados en un lector rápido, con lectura y discusión in-app.
+Cada mañana el mismo ritual: cinco pestañas abiertas para no perderte nada. Hacker News, Lobsters, DEV.to, GitHub Releases y una docena de blogs técnicos, cada uno con su interfaz y su ruido. Y al final del día, las historias que te interesaban ya rotaron y no sabés ni dónde quedaron.
 
-Incluye: guardadas con tags, “seguí leyendo”, filtro de lo nuevo desde tu última visita, historias ocultas, paleta `⌘K`, navegación por teclado, PWA instalable e interfaz en inglés y español con un toggle. Todo local, sin cuenta.
+Construí **Dev-News** para resolverlo: un lector que unifica esas fuentes en una sola experiencia rápida, con lectura y discusión in-app, sin cuentas y con todos tus datos en tu navegador.
+
+Qué te entrega, en concreto:
+
+📰 **Un solo feed, sin ruido cruzado.** Búsqueda, filtros de fecha y scroll infinito por fuente, más una timeline “All sources” ordenada por fecha donde los scores de cada comunidad nunca se mezclan.
+
+📖 **Lectura completa sin salir de la app.** El artículo y su discusión en un detalle interno, con historias relacionadas y navegación anterior/siguiente desde el teclado.
+
+🗂️ **Una biblioteca que no se pierde.** Guardadas con snapshots que sobreviven aunque la historia rote, tags, historial de leídas, ocultas restaurables, “seguí leyendo” y marcador de lo nuevo desde tu última visita. Exportás todo en JSON cuando quieras.
+
+⌨️ **Velocidad de power-user.** Paleta `⌘K`, atajos para todo, compartir en un clic y preferencias de lectura (tamaño y serif).
+
+📲 **La instalás y listo.** PWA en escritorio y móvil, con soporte offline, e interfaz en inglés y español con un toggle.
+
+Sin registro, sin base de datos, sin un algoritmo opaco decidiendo qué te conviene leer.
 
 👉 https://dev-news-taupe.vercel.app
 
-Lo hice en 26 slices incrementales, verificando cada una en producción. Código abierto: https://github.com/NachoLedesma33/Dev-news
-
 Probalo y contame qué fuente o función te falta 👇
 
-#BuildInPublic #NextJS #WebDev #OpenSource #PWA
+Código abierto: https://github.com/NachoLedesma33/Dev-news
+
+#BuildInPublic #NextJS #React #TypeScript #WebDev #OpenSource #PWA #DeveloperTools #TailwindCSS #Python #FastAPI #FullStack #DesarrolloWeb #SideProject #IndieHacker #HackerNews #DevTo #Productividad
